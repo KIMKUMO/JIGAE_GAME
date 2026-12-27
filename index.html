@@ -4,76 +4,107 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>지게 라디오</title>
-<meta name="description" content="지게에 라디오를 지고 구불구불한 산길을 올라가는 3D 웹 게임">
+<meta name="description" content="한 명은 지게를 지고 한 명은 지게에 타서 산을 올라가는 2인용 3D 웹 게임">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
-<link rel="stylesheet" href="style.css?v=20261127y">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&family=Song+Myung&family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans+KR:wght@400;600&display=swap">
+<link rel="stylesheet" href="style.css?v=20261227r">
 </head>
 <body>
 
 <canvas id="game" tabindex="0" aria-label="지게 라디오 게임 화면"></canvas>
 
-<div class="hud panel" id="topL">
-  <div class="name">소리봉 <span id="compass" title="정상 방향" aria-label="정상 방향">▲</span> <span id="zoneName" class="zone">산자락</span></div>
-  <div class="alt" id="alt">해발 420 m · 정상까지 직선 0 m</div>
+<div class="hud" id="topL">
   <div class="bar"><i id="prog"></i></div>
+  <div class="alt" id="alt" aria-label="해발 고도">420 m</div>
+  <div class="dist"><span id="compass" title="다음 목표 방향" aria-label="다음 목표 방향">▲</span> <span id="dist">정상까지 직선 0 m</span></div>
+  <div class="zone" id="zoneName">산자락</div>
+  <div class="zone" id="roomHud" hidden></div>
 </div>
-<div class="hud panel" id="topR">
+<div class="hud" id="topR">
   <div class="t" id="time">00:00.0</div>
   <div class="d">떨어뜨림 <b id="drops">0</b>회</div>
 </div>
 <button id="muteBtn" type="button">소리 끄기 <kbd>M</kbd></button>
+<button id="mapBtn" type="button">지도 보기 <kbd>T</kbd></button>
+<div id="mapBox" hidden><canvas id="mapCanvas" width="1400" height="1400" role="img" aria-label="소리봉 산역 전체 지도. 출발한 곳, 낡은 구조물과 정상이 표시됩니다. 지금 있는 곳은 나오지 않습니다"></canvas></div>
+<label id="volBox">라디오 볼륨 <input id="volRange" type="range" min="0" max="100" step="5" value="100" aria-label="라디오 볼륨"><b id="volNum">100%</b></label>
 
 <div class="hud" id="gaugeWrap">
   <div id="gaugeLbl"></div>
 </div>
 
 <div class="hud panel" id="lcd">
-  <div class="lbl">RADIO</div>
+  <div class="lbl">라디오</div>
   <div class="screen" id="lcdText">FM 98.1 소리봉 방송</div>
 </div>
 
-<div class="hud panel" id="help">
-  마우스 둘러보기 · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동 · <kbd>Shift</kbd> 달리기<br>
+<div class="hud" id="help">
+  <div class="forCarrier">마우스 둘러보기 · <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 이동 · <kbd>Shift</kbd> 달리기<br>
   <kbd>Space</kbd> 몸 숙이기 (뒤로 기울 때)<br>
   <kbd>Q</kbd><kbd>E</kbd> 좌우로 버티기<br>
-  <kbd>F</kbd>·<kbd>Space</kbd> 라디오 줍기 · <kbd>Esc</kbd> 마우스 풀기
+  <kbd>F</kbd>·<kbd>Space</kbd> 친구 태우기 · <kbd>-</kbd><kbd>=</kbd> 라디오 볼륨<br></div>
+  <div class="forRider">마우스 둘러보기 (뒤쪽을 보고 앉아 있어요)<br>
+  <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 보는 방향으로 몸 기울이기<br>
+  <kbd>-</kbd><kbd>=</kbd> 라디오 볼륨<br></div>
+  <kbd>T</kbd> 지도 · <kbd>Esc</kbd> 마우스 풀기
 </div>
 
 <div class="hud" id="toast"></div>
 <div class="hud" id="alert" hidden></div>
 <div id="errorBox" role="alert" hidden><b></b><span></span></div>
 <div class="hud panel" id="lookHint" hidden>화면을 클릭하면 마우스로 둘러볼 수 있어요 · <kbd>Esc</kbd> 풀기</div>
-<div class="hud panel" id="prompt" hidden><kbd>F</kbd> 또는 <kbd>Space</kbd> 라디오 줍기</div>
-<div class="hud" id="marker" hidden>라디오 0 m</div>
+<div class="hud panel" id="prompt" hidden><kbd>F</kbd> 또는 <kbd>Space</kbd> 친구 태우기</div>
+<div class="hud" id="marker" hidden>친구 0 m</div>
 
 <div id="touch" hidden>
   <div class="pad move">
     <span></span><button class="tbtn" data-key="KeyW" type="button" aria-label="앞으로">▲</button><span></span>
     <button class="tbtn" data-key="KeyA" type="button" aria-label="왼쪽 옆걸음">◀</button><button class="tbtn" data-key="KeyS" type="button" aria-label="뒤로">▼</button><button class="tbtn" data-key="KeyD" type="button" aria-label="오른쪽 옆걸음">▶</button>
   </div>
-  <div class="pad act">
+  <div class="pad act forCarrier">
     <button class="tbtn" data-key="KeyQ" type="button">Q 좌</button><button class="tbtn" data-key="KeyE" type="button">E 우</button>
     <button class="tbtn" data-key="ShiftLeft" type="button">달리기</button><button class="tbtn" data-key="Space" type="button">숙이기</button>
-    <button class="tbtn wide" data-key="KeyF" type="button">줍기</button>
+    <button class="tbtn wide" data-key="KeyF" type="button">태우기</button>
   </div>
 </div>
 
 <div class="overlay" id="titleScreen">
   <div class="card">
-    <div class="eyebrow">소리봉 · 해발 1,350 m · 늦가을 오후</div>
-    <h1>지게 <span>라디오</span></h1>
-    <p>할아버지의 낡은 라디오를 지게에 얹고 소리봉 꼭대기까지 올라가세요. 산기슭 네 곳 중 한 곳에서 출발해 1km 넘게 떨어진 정상까지 올라가세요. 길은 없지만 산 중턱을 가로지르는 계곡은 다리 네 개(흔들다리 둘, 외나무다리, 돌다리)나 여울로만 건널 수 있고, 높은 곳의 절벽 띠는 틈으로만 오를 수 있어요. 산은 출발하자마자 가팔라지고, 돌계단·너덜지대·가파른 비탈·이끼 바위·바람 능선·안개 숲·진흙탕·낙석 지대·쓰러진 나무·낙엽 구덩이 같은 구간 80여 곳이 산의 3분의 2를 덮고, 올 때마다 다른 곳에 생겨요. 구간마다 걷는 법이 달라요. 떨어진 라디오는 탱탱볼처럼 세 번까지 튀다가 멈춥니다. 주워서 다시 지고 가세요.</p>
+    <h1>지게 라디오</h1>
+    <p class="lead">한 명은 지게를 지고, 한 명은 지게에 타서 흐린 하늘 아래 소리봉 꼭대기까지 올라가세요. 처음에는 방을 만든 사람이 지게꾼이고, 출발하기 전에 역할을 바꿀 수 있어요.</p>
+    <button class="btn" id="startBtn" type="button" hidden>산 오르기</button>
+    <button class="btn" id="resumeBtn" type="button" hidden>이어 하기</button>
+    <div id="room">
+      <form id="roomOut">
+        <button class="btn" id="hostBtn" type="button">방 만들기</button>
+        <span>또는</span>
+        <input id="joinCode" type="text" inputmode="numeric" maxlength="10" autocomplete="off" placeholder="방 코드" aria-label="방 코드">
+        <button class="btn2" type="submit">참가</button>
+      </form>
+      <div id="roomIn" hidden>방 코드 <b id="roomCode"></b> <span id="roomCount"></span>
+        <button class="btn2 swapBtn" type="button" hidden>역할 바꾸기</button>
+        <button class="btn2" id="linkBtn" type="button">초대 링크 복사</button>
+        <button class="btn2" id="leaveBtn" type="button">나가기</button>
+      </div>
+      <div id="roomMsg" role="status"></div>
+    </div>
+  </div>
+  <div class="guide">
     <dl class="keys">
-      <dt>마우스</dt><dd>둘러보기. 화면을 클릭하면 마우스가 고정되고 <kbd>Esc</kbd>로 풀려요. 시야를 돌리면 라디오가 바깥으로 쏠리고, 좌우로 빠르게 흔들면 금방 떨어져요</dd>
-      <dt><kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></dt><dd>보는 방향으로 앞뒤 걷기, 옆걸음</dd>
-      <dt><kbd>Shift</kbd></dt><dd>달리기 (빠르지만 라디오가 크게 출렁임)</dd>
-      <dt><kbd>Space</kbd></dt><dd>몸을 앞으로 숙여 뒤로 쏠린 라디오 잡기 (대신 느려짐)</dd>
-      <dt><kbd>Q</kbd> <kbd>E</kbd></dt><dd>옆으로 기운 비탈에서 좌우로 버티기</dd>
-      <dt><kbd>F</kbd></dt><dd>떨어진 라디오 줍기 (가까이에서 Space도 됨)</dd>
+      <dt>지게꾼</dt><dd>마우스로 둘러보고 <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>로 걸어요. 시야를 돌리면 친구가 바깥으로 쏠리고, 좌우로 빠르게 흔들면 금방 떨어져요</dd>
+      <dt><kbd>Shift</kbd></dt><dd>달리기 (빠르지만 친구가 크게 출렁임)</dd>
+      <dt><kbd>Space</kbd></dt><dd>몸을 앞으로 숙여 뒤로 쏠린 친구 잡기 (대신 느려짐)</dd>
+      <dt><kbd>Q</kbd> <kbd>E</kbd></dt><dd>좌우로 쏠린 친구를 버티기</dd>
+      <dt><kbd>F</kbd></dt><dd>떨어진 친구 다시 태우기 (가까이에서 Space도 됨)</dd>
+      <dt>탄 친구</dt><dd>뒤를 보고 앉아 마우스로 둘러보고, <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>로 몸을 기울여 균형을 잡아요. 뒤에서 오는 위험을 지게꾼에게 알려 주세요</dd>
+      <dt><kbd>T</kbd></dt><dd>지도 펴기·접기. 종이 지도라 지금 있는 곳과 건너는 곳은 나오지 않아요. 낡은 구조물을 보고 어디쯤인지 짐작해 보세요</dd>
+      <dt><kbd>-</kbd> <kbd>=</kbd></dt><dd>라디오 볼륨 줄이기·키우기. 화면을 클릭하면 마우스가 고정되고 <kbd>Esc</kbd>로 풀려요</dd>
     </dl>
-    <button class="btn" id="startBtn" type="button">산 오르기</button>
+    <details>
+      <summary>산 안내</summary>
+      <p>산기슭 네 곳 중 한 곳에서 출발해 산을 감아 도는 강을 건너, 한가운데 솟은 소리봉 정상까지 올라가세요. 꼭대기를 두른 절벽은 출발한 곳 반대쪽에 틈이 있어요. 오르는 동안 자동으로 저장돼서 다음에 이어 할 수 있어요. 길은 없지만 산을 둘러싼 계곡은 다리 네 개(흔들다리 둘, 외나무다리, 돌다리)나 여울, 북쪽의 얕은 강어귀로 건널 수 있고, 높은 곳의 절벽 띠는 틈으로만 오를 수 있어요. 설악산을 본뜬 능선에는 뾰족한 바위 봉우리가 줄지어 있어서, 봉우리 사이로 돌아가야 해요. 건너거나 오를 수 있는 곳 근처 나무에는 주황색 리본이 묶여 있어요. 산은 출발하자마자 가팔라지고, 돌계단·너덜지대·가파른 비탈·이끼 바위·바람 능선·안개 숲·진흙탕·낙석 지대·쓰러진 나무·낙엽 구덩이 같은 구간 350여 곳이 산을 절반 넘게 덮고, 올 때마다 다른 곳에 생겨요. 구간마다 걷는 법이 달라요. 지게에서 떨어진 친구는 탱탱볼처럼 세 번까지 튀다가 멈춥니다. 지게꾼이 가서 다시 태우세요.</p>
+    </details>
   </div>
 </div>
 
@@ -87,12 +118,15 @@
       <div><b id="wDrops">0</b><span>떨어뜨린 횟수</span></div>
       <div><b id="wBest">--</b><span>최고 기록</span></div>
     </div>
-    <button class="btn" id="againBtn" type="button">다시 오르기</button>
+    <button class="btn forCarrier" id="againBtn" type="button">다시 오르기</button>
+    <p class="forRider">지게꾼이 다시 오르기를 누르면 함께 출발해요.</p>
+    <button class="btn2 swapBtn" type="button" hidden>역할 바꾸기</button>
   </div>
 </div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>if(!window.THREE)document.write('<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"><\/script>');</script>
-<script src="game.js?v=20261127y"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="game.js?v=20261227y13"></script>
 </body>
 </html>
