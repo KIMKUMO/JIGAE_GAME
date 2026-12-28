@@ -105,10 +105,28 @@ function roughAt(x,z){const foot=lerp(1,0.35,smoothstep(1150,1310,Math.hypot(x,z
 
 const riverMid=table(a=>mtnShape(...polar(a,canyonR(a))));
 const fordW=table(a=>Math.max(1-smoothstep(16,40,turn(a,FORD.a)*CAN.r),1-smoothstep(12,55,riverMid(a))));   // 1: gentle banks, at the ford and where the land is too low for a gorge
-const canyonFloor=table(a=>Math.max(riverMid(a)-CAN.depth+fordW(a)*7,-2));   // never below the plain outside
+const canyonFloor=table(a=>{const v=riverMid(a)-CAN.depth+fordW(a)*7,e=Math.max(0,12-Math.abs(v+2))/12;return Math.max(v,-2)+e*e*3;});   // never below the plain outside, and easing out onto it
+// where the river runs out of the mountain in the north it flows almost straight away from the summit, so "the river at the same
+// angle" can be a long way from here: along the two mouths the cut goes by the nearest stretch of the river instead
+const MOUTHS=[1,-1].map(s=>{const L=[];for(let k=0;k<=240;k++){const a=Math.PI/2+s*(0.2+k*0.0035);L.push([...polar(a,canyonR(a)),a]);}return L;});
+const _near={d:0,a:0};
+function nearRiver(x,z){   // distance to the river at its mouth on this side, and the angle of the nearest point
+  const L=MOUTHS[x>0?0:1],far=k=>(L[k][0]-x)**2+(L[k][1]-z)**2;let b=0,bd=1e18;
+  for(let k=0;k<L.length;k+=8){const q=far(k);if(q<bd){bd=q;b=k;}}
+  const k0=Math.max(0,b-8),k1=Math.min(L.length-1,b+8);bd=1e18;
+  for(let k=k0;k<k1;k++){const [ax,az,a0]=L[k],[bx,bz,a1]=L[k+1],ux=bx-ax,uz=bz-az,t=clamp(((x-ax)*ux+(z-az)*uz)/(ux*ux+uz*uz),0,1),q=(ax+ux*t-x)**2+(az+uz*t-z)**2;if(q<bd){bd=q;_near.a=a0+(a1-a0)*t;}}
+  _near.d=Math.sqrt(bd);return _near;
+}
+const mouthW=(x,z)=>z>0&&Math.abs(Math.abs(x)-590)<260?1-smoothstep(0.75,0.95,turn(angAt(x,z),Math.PI/2)):0;
+const riverFloor=(x,z)=>canyonFloor(mouthW(x,z)>0.5?nearRiver(x,z).a:angAt(x,z));   // the river bed beside (x,z)
 function canyonCut(x,z,h){
-  const d=Math.abs(riverD(x,z)),a=angAt(x,z),f=fordW(a);
-  return Math.min(h,canyonFloor(a)+Math.max(0,d-CAN.floorHW)*lerp(2.4,0.4,f)+Math.max(0,d-50)*0.9*f);
+  const a=angAt(x,z),w=mouthW(x,z);let c=0;
+  if(w<1){const d=Math.abs(riverD(x,z)),f=fordW(a);c=Math.min(h,canyonFloor(a)+Math.max(0,d-CAN.floorHW)*lerp(2.4,0.4,f)+Math.max(0,d-50)*0.9*f);if(w<=0)return c;}
+  // the mouths: the gorge walls lie down little by little into low, uneven banks with a rounded edge
+  const n=nearRiver(x,z),q=n.a,f=(fordW(q-0.07)+fordW(q-0.035)+fordW(q)+fordW(q+0.035)+fordW(q+0.07))/5,far=smoothstep(8,30,n.d);
+  const d=Math.max(0,n.d-CAN.floorHW)*(1+clamp(fbm(x/42+7,z/42)*0.9,-0.35,0.45)*f*far),m=canyonFloor(q)+d*lerp(2.4,0.34,f)+d*d*0.0045*f+far*f*roughAt(x,z)*0.8,k=9*far;
+  const e=k>0?Math.max(0,k-Math.abs(h-m))/k:0;
+  return lerp(c,Math.min(h,m)-e*e*k/4,w);
 }
 // a creek running down to the canyon, where it drops as a waterfall (폭포); u and v in the frame of CASCADE
 const CREEK_V0=12,CREEK_V1=140;
@@ -310,7 +328,7 @@ function walkH(x,z,yHint){
 // (except its gaps) and the rock towers. Elsewhere a steep spot just slows you down; it never stops you or throws you off.
 function isCliffBand(x,z){return Math.abs(riverD(x,z))<45&&fordW(angAt(x,z))<0.5||Math.abs(cliffD(x,z))<8&&cliffGap(x,z)<0.5;}
 function isCliffFeature(x,z){return isCliffBand(x,z)||onCrag(x,z);}
-function inWater(x,z,y){return Math.abs(riverD(x,z))<CAN.floorHW+0.5&&y<canyonFloor(angAt(x,z))+1.2;}
+function inWater(x,z,y){return Math.abs(riverD(x,z))<CAN.floorHW+0.5&&y<riverFloor(x,z)+1.2;}
 
 const _n=new THREE.Vector3();
 function groundN(x,z,out){const e=0.5;out.set(groundH(x-e,z)-groundH(x+e,z),2*e,groundH(x,z-e)-groundH(x,z+e)).normalize();return out;}
@@ -357,6 +375,8 @@ function lam(c,o){const opts=Object.assign({color:c},o||{});delete opts.flatShad
 const uRock={value:new THREE.DataTexture(new Uint8Array([128,128,128,255]),1,1)};uRock.value.needsUpdate=true;   // plain grey until rock.jpg arrives
 const uMoss={value:new THREE.DataTexture(new Uint8Array([90,110,60,255]),1,1)};uMoss.value.needsUpdate=true;
 new THREE.TextureLoader().load('models/moss.jpg',tx=>{tx.wrapS=tx.wrapT=THREE.RepeatWrapping;uMoss.value=tx;},undefined,e=>console.warn('moss.jpg',e));
+const uCliff={value:new THREE.DataTexture(new Uint8Array([128,128,128,255]),1,1)};uCliff.value.needsUpdate=true;   // broken granite, 14 m of it, lit from above
+new THREE.TextureLoader().load('models/cliff.jpg',tx=>{tx.wrapS=tx.wrapT=THREE.RepeatWrapping;tx.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());uCliff.value=tx;},undefined,e=>console.warn('cliff.jpg',e));
 const treeShade=new Float32Array(VX*VZ),uEye={value:new THREE.Vector3()};
 { // terrain
   const g=new THREE.PlaneGeometry(X1-X0,Z1-Z0,SEGX,SEGZ);g.rotateX(-Math.PI/2);g.translate((X0+X1)/2,0,(Z0+Z1)/2);
@@ -390,15 +410,15 @@ const treeShade=new Float32Array(VX*VZ),uEye={value:new THREE.Vector3()};
   const terrain=new THREE.Mesh(g,lam(0xffffff,{vertexColors:true}));terrain.receiveShadow=true;scene.add(terrain);
   // real shadows only reach ~34 m: beyond that the ground under trees is darkened by how many stand there (filled in where the trees are placed)
   g.setAttribute('shade',new THREE.BufferAttribute(treeShade,1));g.setAttribute('mat',new THREE.BufferAttribute(mat,3));
-  terrain.material.onBeforeCompile=s=>{s.uniforms.uEye=uEye;s.uniforms.uRock=uRock;s.uniforms.uMoss=uMoss;s.vertexShader='uniform vec3 uEye;attribute float shade;attribute vec3 mat;varying float vShade,vCanopy;varying vec3 vMat,vW,vN;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvMat=mat;vW=position;vN=normal;vShade=1.-0.5*min(shade,1.)*smoothstep(24.,36.,distance(position.xz,uEye.xz));vCanopy=.88*min(shade*1.6,1.)*smoothstep(90.,300.,distance(position.xz,uEye.xz));');   // far slopes are painted with treetops, so they look wooded where the trees themselves are thinned out
+  terrain.material.onBeforeCompile=s=>{s.uniforms.uEye=uEye;s.uniforms.uRock=uRock;s.uniforms.uMoss=uMoss;s.uniforms.uCliff=uCliff;s.vertexShader='uniform vec3 uEye;attribute float shade;attribute vec3 mat;varying float vShade,vCanopy;varying vec3 vMat,vW,vN;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvMat=mat;vW=position;vN=normal;vShade=1.-0.5*min(shade,1.)*smoothstep(24.,36.,distance(position.xz,uEye.xz));vCanopy=.88*min(shade*1.6,1.)*smoothstep(90.,300.,distance(position.xz,uEye.xz));');   // far slopes are painted with treetops, so they look wooded where the trees themselves are thinned out
     // fallen leaves with soil, moss and bedrock showing through in ragged patches; rock is projected from three sides, so steep faces are not smeared
-    s.fragmentShader='varying float vShade,vCanopy;varying vec3 vMat,vW,vN;uniform sampler2D uRock,uMoss;\nvec3 tri(vec3 p,vec3 a){return texture2D(uRock,p.xz).rgb*a.y+texture2D(uRock,p.xy).rgb*a.z+texture2D(uRock,p.zy).rgb*a.x;}\n'+s.fragmentShader.replace('#include <map_fragment>',`#ifdef USE_MAP
+    s.fragmentShader='varying float vShade,vCanopy;varying vec3 vMat,vW,vN;uniform sampler2D uRock,uMoss,uCliff;\nvec3 tri(sampler2D t,vec3 p,vec3 a){return texture2D(t,p.xz).rgb*a.y+texture2D(t,p.xy).rgb*a.z+texture2D(t,p.zy).rgb*a.x;}\n'+s.fragmentShader.replace('#include <map_fragment>',`#ifdef USE_MAP
       float far=smoothstep(8.,45.,gl_FragCoord.z/gl_FragCoord.w);
       vec3 a=pow(abs(vN),vec3(4.));a/=a.x+a.y+a.z;
       vec2 n1=texture2D(uRock,vW.xz*.017).rg-.5,n2=texture2D(uRock,vW.zx*.071+.3).rg-.5,n3=texture2D(uRock,vW.xz*.31).rg-.5;
       float e1=n1.x*2.2+n2.x*1.7+n3.x*.9,e2=n2.y*2.2-n1.y*1.7+n3.y*.9,e3=n1.x*-1.7+n2.y*2.+n3.x*1.2;
       vec3 leaf=mix(texture2D(map,vUv).rgb,texture2D(map,vUv.yx*.21).rgb,.55*far),grit=texture2D(uRock,vW.xz*1.9).rgb;
-      vec3 rock=mix(tri(vW*.55,a),tri(vW*.09,a),.35+.35*far);
+      vec3 rock=tri(uCliff,vW*.0714,a)*mix(tri(uRock,vW*.55,a)*1.96,vec3(1.),.4+.35*far)*(1.+n1.y*.5);
       float dry=smoothstep(.2,.6,vMat.x);
       vec3 col=leaf*vColor;
       float kS=smoothstep(.43,.62,vMat.y+e2+(leaf.g-.5)*.5)*step(.01,vMat.y);
@@ -436,90 +456,59 @@ instMesh(new THREE.BoxGeometry(1,1,1),rockMat,STEPS,(st,d,c)=>{const k=STEPS.ind
 // water: the river on the canyon floor, the creek, and the waterfall
 // where the inner canyon wall meets the slope above it (the lip the creek spills over)
 const lipV=(()=>{const s=v=>slopeAt(...toWorld(CASCADE,0,v));let v=CAN.floorHW+1;for(;v<60;v+=0.5)if(s(v+0.6)<1.1&&s(v+1.6)<1.1)break;return v;})();
-const waterMat=new THREE.MeshLambertMaterial({color:0x5d7078,transparent:true,opacity:0.86});
-function ribbon(points,width,mat){ // points: [{x,y,z,tx,tz}]
-  const pos=[],idx=[];points.forEach((p,i)=>{const nx=-p.tz,nz=p.tx;pos.push(p.x+nx*width,p.y,p.z+nz*width,p.x-nx*width,p.y,p.z-nz*width);if(i>0){const a=(i-1)*2;idx.push(a,a+2,a+1,a+1,a+2,a+3);}});
-  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();
-  const m=new THREE.Mesh(g,mat);m.receiveShadow=true;scene.add(m);return m;}
+// how the water looks: a small repeating picture of ripples (r, g: which way the surface leans; b: broken foam; a: height) slides
+// downstream in three layers. Shallow water lets the bed show, a low look across it mirrors the sky and the canyon walls, and it
+// breaks white where the river drops. Everything is worked out per point of the ribbon, so it costs one picture and no extra passes
+const uCam={value:new THREE.Vector3()},uFlow={value:0};   // seconds, going round every 100 so the layers never jump
+const rippleTex=(()=>{const N=256,h=new Float32Array(N*N),D=new Uint8Array(N*N*4);
+  const lat=(p,k)=>{const T=new Float32Array(p*p);for(let i=0;i<p*p;i++)T[i]=hash2(i%p+k*57,(i/p|0)+k*131);return (x,y)=>{const u=x*p/N,v=y*p/N,i=u|0,j=v|0,a=u-i,b=v-j,s=a*a*(3-2*a),t=b*b*(3-2*b),i1=(i+1)%p,j1=(j+1)%p;return lerp(lerp(T[j*p+i],T[j*p+i1],s),lerp(T[j1*p+i],T[j1*p+i1],s),t);};};
+  const A=[5,11,23,47].map((p,k)=>lat(p,k+1)),B=[4,9,31].map((p,k)=>lat(p,k+9)),W=[0.5,0.27,0.15,0.08],rid=v=>1-Math.abs(2*v-1),
+    rim=(p,k)=>{const X=new Float32Array(p*p),Y=new Float32Array(p*p);for(let i=0;i<p*p;i++){X[i]=hash2(i,k);Y[i]=hash2(i,k+77);}   // 1 along the joints between bubbles, 0 inside them
+      return (x,y)=>{const u=x*p/N,v=y*p/N,i=Math.floor(u),j=Math.floor(v);let a=9,b=9;for(let q=-1;q<=1;q++)for(let o=-1;o<=1;o++){const c=((j+q+p)%p)*p+(i+o+p)%p,d=Math.hypot(i+o+X[c]-u,j+q+Y[c]-v);if(d<a){b=a;a=d;}else if(d<b)b=d;}return 1-smoothstep(0,0.42,b-a);};},R1=rim(7,3),R2=rim(17,5);
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){let s=0;for(let k=0;k<4;k++){const v=A[k](x,y);s+=W[k]*lerp(v,rid(v),k?0.6:0.2);}h[y*N+x]=s;}
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){const i=y*N+x,gx=h[y*N+(x+1)%N]-h[y*N+(x+N-1)%N],gy=h[(y+1)%N*N+x]-h[(y+N-1)%N*N+x],q=i*4;
+    D[q]=clamp(128+gx*1500,0,255);D[q+1]=clamp(128+gy*1500,0,255);{const wx=(B[1](x,y)-0.5)*34+(B[2](x,y)-0.5)*11,wy=(B[1]((x+97)%N,(y+41)%N)-0.5)*34+(B[2]((x+31)%N,(y+77)%N)-0.5)*11,X=(x+wx+N)%N,Y=(y+wy+N)%N,n=B[0](x,y),m=B[2](x,y),k=B[1]((x+53)%N,(y+19)%N);   // joints pulled about and broken off here and there, with clots of small bubbles between
+      D[q+2]=255*clamp(0.16+R1(X,Y)*0.62*smoothstep(0.38,0.72,k*0.6+n*0.4)+R2(X,Y)*0.30*smoothstep(0.25,0.7,n)+0.42*smoothstep(0.52,0.8,k*0.5+m*0.5)*(0.6+0.4*R2(X,Y))+(m-0.5)*0.2,0,1);}D[q+3]=255*h[i];}
+  const t=new THREE.DataTexture(D,N,N,THREE.RGBAFormat);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=Math.min(2,renderer.capabilities.getMaxAnisotropy());t.needsUpdate=true;return t;})();
+const waterMat=new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,depthWrite:false});
+waterMat.onBeforeCompile=s=>{s.uniforms.uR={value:rippleTex};s.uniforms.uT=uFlow;s.uniforms.uCam=uCam;   // three.js r128 hands cameraPosition to other materials, but not to this kind
+  // aF: metres downstream, metres across, how steeply it falls, depth.  aD: downstream (x, z), 1 between canyon walls, slow or lively water
+  s.vertexShader='attribute vec4 aF;attribute vec4 aD;varying vec4 vF;varying vec4 vD;varying vec3 vWp;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvF=aF;vD=aD;vWp=(modelMatrix*vec4(position,1.)).xyz;');
+  s.fragmentShader='uniform sampler2D uR;uniform float uT;uniform vec3 uCam;varying vec4 vF;varying vec4 vD;varying vec3 vWp;\n'+s.fragmentShader.replace('#include <color_fragment>',`
+    vec3 eye=uCam-vWp;float away=length(eye);eye/=away;
+    vec4 w1=texture2D(uR,vec2(vF.x*.15-uT*.10,vF.y*.17),-.7),w2=texture2D(uR,vec2(vF.x*.34-uT*.32,vF.y*.46+.37),-.7),w3=texture2D(uR,vec2(vF.x*.055-uT*.17,vF.y*.31+.11),-.5);
+    float pool=vD.w,deep=smoothstep(.02,.40,vF.w),fall=vF.z*(.55+.75*pool);
+    vec2 dn=normalize(vD.xy),ac=vec2(-dn.y,dn.x),g=((w1.rg-.5)*1.0+(w2.rg-.5)*.7+(w3.rg-.5)*1.7*fall)/(1.+away*.012);
+    vec2 lean=g.x*dn+g.y*ac;float lit=clamp(dot(lean,normalize(eye.xz+1e-4))*1.15,-.42,.8);   // the side of a ripple that faces away from you is darker
+    float web=mix(w1.b*.35+w2.b*.65,w3.b*.62+w2.b*.50,fall),white=smoothstep(.56-.26*fall,1.04-.30*fall,web)*(.14+.72*fall);
+    white=max(white,smoothstep(.20,.03,vF.w)*smoothstep(.22,.60,w2.b)*.38);
+    vec3 body=mix(vec3(.35,.33,.24),mix(vec3(.25,.33,.27),vec3(.13,.23,.21),pool),deep)*(1.+lit);
+    diffuseColor=vec4(mix(body,vec3(.74,.78,.78),white),max(mix(.10,mix(.62,.86,pool),deep),white*.92));`).replace('#include <envmap_fragment>',`
+    {vec3 nm=normalize(vec3(-lean.x,1.,-lean.y)),ry=reflect(-eye,nm);ry.y=abs(ry.y);
+    vec3 sky=mix(fogColor,vec3(.50,.55,.58),smoothstep(.05,.7,ry.y));
+    float hid=mix(1.-smoothstep(.10,.40,ry.y),1.-smoothstep(.7,2.8,ry.y/(abs(dot(ry.xz,ac))+.02)),vD.z);
+    sky=mix(sky,mix(vec3(.17,.21,.15),vec3(.17,.18,.16),vD.z),hid*.85);
+    float fr=(.08+.70*pow(1.-max(dot(nm,eye),0.),4.))*(1.-white)*smoothstep(0.,.12,vF.w);
+    outgoingLight=mix(outgoingLight,sky,fr);diffuseColor.a=mix(diffuseColor.a,1.,fr);}`);};
+// points: [{x,y,z,tx,tz,s,dir,fall,wall,w}], from one end to the other; s: metres downstream, dir: 1 if that is the way the points run. White water is a little lumpy
+function ribbon(points,across){
+  const pos=[],nor=[],F=[],Dn=[],idx=[],C=across.length;points.forEach((p,i)=>{const nx=-p.tz,nz=p.tx;
+    across.forEach((t,k)=>{const x=p.x+nx*t*p.w,z=p.z+nz*t*p.w;const y=p.y+p.fall*(vnoise(p.s*0.37+p.dir*50,t*2.6+9)-0.45)*0.3;pos.push(x,y,z);nor.push(0,1,0);F.push(p.s,t*p.w,p.fall,y-groundH(x,z));Dn.push(p.tx*p.dir,p.tz*p.dir,p.wall,smoothstep(0.2,0.8,vnoise(p.s*0.055+p.dir*50,t*1.2+4)));if(i&&k){const b=i*C+k;idx.push(b-C-1,b-C,b-1,b-1,b-C,b);}});});
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));g.setAttribute('aF',new THREE.Float32BufferAttribute(F,4));g.setAttribute('aD',new THREE.Float32BufferAttribute(Dn,4));g.setIndex(idx);g.computeBoundingSphere();
+  const m=new THREE.Mesh(g,waterMat);m.receiveShadow=true;m.renderOrder=-1;m.onBeforeRender=(r,s,cam)=>uCam.value.setFromMatrixPosition(cam.matrixWorld);m.userData={ball:g.boundingSphere,far:2500,river:1};farChunks.push(m);scene.add(m);return m;}
+const RIVER=[];   // the river as points about 2.5 m apart
 {
-  const pts=[],along=(p,q)=>{const l=Math.hypot(q[0]-p[0],q[1]-p[1]);return {x:p[0],z:p[1],tx:(q[0]-p[0])/l,tz:(q[1]-p[1])/l};},at=a=>polar(a,canyonR(a));
-  for(let a=Math.PI/2+0.2;a<Math.PI*2.5-0.2;a+=0.005)if(canyonR(a)<RAD+16)pts.push({...along(at(a),at(a+0.002)),y:canyonFloor(a)+0.45});
-  const river=ribbon(pts,CAN.floorHW-0.4,waterMat);river.material.side=THREE.DoubleSide;
-  const cp=[],bed=v=>toWorld(CASCADE,creekU(v),v);for(let v=lipV+0.5;v<=CREEK_V1;v+=3){const p=along(bed(v),bed(v+1));cp.push({...p,y:groundH(p.x,p.z)+0.25});}
-  ribbon(cp,1.5,waterMat).material.side=THREE.DoubleSide;
-  // stepping stones across the ford
-  const stones=[];for(let k=-4;k<=4;k++){const [x,z]=toWorld(FORD,(hash2(k,7)-0.5)*1.2,k*1.15);stones.push({x,z,y:canyonFloor(FORD.a)+0.5});}
-  instMesh(new THREE.CylinderGeometry(0.55,0.65,0.5,7),lam(0x8d877b),stones,(s,d,c)=>{d.position.set(s.x,s.y,s.z);d.rotation.set(0,s.x,0);d.scale.setScalar(1);c.setHex(0x8d877b);});
+  const along=(p,q)=>{const l=Math.hypot(q[0]-p[0],q[1]-p[1]);return {x:p[0],z:p[1],tx:(q[0]-p[0])/l,tz:(q[1]-p[1])/l,l};},at=a=>polar(a,canyonR(a));
+  let s=0,s0=0;for(let a=Math.PI/2+0.2;a<Math.PI*2.5-0.2;){const p=along(at(a),at(a+0.002)),da=2.5*0.002/p.l;if(canyonR(a)<RAD+16){const f=fordW(a);RIVER.push({...p,a,s,y:canyonFloor(a)+0.45,wall:1-f,w:Math.min(7,CAN.floorHW+0.45/lerp(2.4,0.4,f)+0.5)});s+=2.5;if(a<CASCADE.a)s0=s;}a+=da;}
+  RIVER.forEach((p,i)=>{const b=RIVER[Math.max(0,i-3)],e=RIVER[Math.min(RIVER.length-1,i+3)];p.dir=p.a<CASCADE.a?-1:1;p.s=Math.abs(p.s-s0);   // the waterfall feeds it: from there it runs off both ways
+    p.fall=Math.max(smoothstep(0.03,0.26,Math.abs(e.y-b.y)/(2.5*(Math.min(RIVER.length-1,i+3)-Math.max(0,i-3)))),0.8*(1-smoothstep(3,15,p.s)),0.42*smoothstep(0.64,0.86,vnoise(p.s*0.045+p.dir*90,3)));});
+  {const mid=RIVER.findIndex(p=>p.dir>0);for(const d of [-1,1]){let f=0;for(let i=d>0?mid:mid-1;i>=0&&i<RIVER.length;i+=d){f=Math.max(RIVER[i].fall,f*0.86);RIVER[i].fall=f;}}}   // broken water calms down a while after the drop
+  for(let i=0;i<RIVER.length-1;i+=110)ribbon(RIVER.slice(i,i+111),[-1,-0.88,-0.74,-0.45,0,0.45,0.74,0.88,1]);
+  const cp=[],bed=v=>toWorld(CASCADE,creekU(v),v);for(let v=lipV+1.8;v<=CREEK_V1;v+=2){const p=along(bed(v),bed(v+1));cp.push({...p,y:groundH(p.x,p.z)+0.25,s:v,dir:-1,wall:0,w:2.1});}
+  cp.forEach((p,i)=>{const b=cp[Math.max(0,i-2)],e=cp[Math.min(cp.length-1,i+2)];p.fall=0.75*smoothstep(0.05,0.6,Math.abs(e.y-b.y)/Math.max(1,e.s-b.s));});
+  ribbon(cp,[-1,-0.7,0,0.7,1]);
 }
-let fallTex=null,fallTex2=null;const WF={};
-function softTex(inner,outer){const cv=document.createElement('canvas');cv.width=cv.height=128;const g=cv.getContext('2d');const gr=g.createRadialGradient(64,64,4,64,64,62);gr.addColorStop(0,inner);gr.addColorStop(1,outer);g.fillStyle=gr;g.fillRect(0,0,128,128);return new THREE.CanvasTexture(cv);}
-{
-  // built in the frame of CASCADE: x across the fall, z up towards the summit
-  const vLip=lipV+2.5,vBot=CAN.floorHW-0.8,floorY=canyonFloor(CASCADE.a)+0.45,gh=(u,v)=>groundH(...toWorld(CASCADE,u,v)),yTop=gh(0,vLip),fall=new THREE.Group();
-  fall.position.set(CASCADE.x,0,CASCADE.z);fall.rotation.y=CASCADE.rot;scene.add(fall);[WF.x,WF.z]=toWorld(CASCADE,0,vBot);WF.yBot=floorY;
-  // streaky falling-water texture (transparent between the streaks so the sheet looks layered)
-  const cv=document.createElement('canvas');cv.width=128;cv.height=256;const g=cv.getContext('2d');
-  g.fillStyle='rgba(185,222,240,0.55)';g.fillRect(0,0,128,256);
-  for(let i=0;i<90;i++){const x=Math.random()*128,w=1+Math.random()*4,y=Math.random()*256,h=30+Math.random()*120,al=0.35+Math.random()*0.6;
-    const gr=g.createLinearGradient(0,y,0,y+h);gr.addColorStop(0,'rgba(255,255,255,0)');gr.addColorStop(0.5,'rgba(255,255,255,'+al+')');gr.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=gr;g.fillRect(x,y,w,h);g.fillRect(x,y-256,w,h);}
-  fallTex=new THREE.CanvasTexture(cv);fallTex.wrapS=fallTex.wrapT=THREE.RepeatWrapping;
-  fallTex2=fallTex.clone();fallTex2.needsUpdate=true;fallTex2.wrapS=fallTex2.wrapT=THREE.RepeatWrapping;fallTex2.repeat.set(1.6,1);
-  // rows from the lip down the rock face to the river; the sheet bows a little away from the wall
-  function sheet(lift,widthScale,tex,opacity){
-    const N=30,C=6,pos=[],uv=[],idx=[];let acc=0,py=0,pz=0;
-    for(let r=0;r<=N;r++){
-      const t=r/N,z=lerp(vLip,vBot,t),bow=Math.sin(Math.PI*Math.min(1,t*1.15))*0.9*(1-t*0.3);
-      const half=lerp(1.5,3.4,Math.pow(t,0.8))*widthScale;
-      let yc=Math.max(gh(0,z),floorY)+lift+bow*0.5;if(r===N)yc=floorY+0.05;
-      const zz=z-bow*1.1-lift;
-      if(r>0)acc+=Math.hypot(yc-py,zz-pz);py=yc;pz=zz;
-      for(let c=0;c<=C;c++){const u=c/C,x=(u-0.5)*2*half;pos.push(x,Math.max(yc,gh(x,z)+lift),zz);uv.push(u,acc/6);}
-      if(r>0)for(let c=0;c<C;c++){const a0=(r-1)*(C+1)+c,b0=r*(C+1)+c;idx.push(a0,b0,a0+1,a0+1,b0,b0+1);}
-    }
-    const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));geo.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));geo.setIndex(idx);
-    const m=new THREE.Mesh(geo,new THREE.MeshBasicMaterial({map:tex,transparent:true,opacity,side:THREE.DoubleSide,depthWrite:false}));fall.add(m);return m;
-  }
-  sheet(0.35,1.0,fallTex,0.95);
-  sheet(0.75,0.85,fallTex2,0.6);
-  // white water where the creek tips over the lip
-  const lip=new THREE.Mesh(new THREE.PlaneGeometry(3.4,2.2),new THREE.MeshBasicMaterial({map:softTex('rgba(255,255,255,0.95)','rgba(255,255,255,0)'),transparent:true,depthWrite:false}));
-  lip.rotation.x=-Math.PI/2;lip.position.set(0,yTop+0.35,vLip+0.6);fall.add(lip);
-  // foam pool on the river
-  const foam=new THREE.Mesh(new THREE.CircleGeometry(5.5,24),new THREE.MeshBasicMaterial({map:softTex('rgba(255,255,255,0.9)','rgba(255,255,255,0)'),transparent:true,depthWrite:false}));
-  foam.rotation.x=-Math.PI/2;foam.position.set(0,floorY+0.08,vBot-1.2);fall.add(foam);WF.foam=foam;
-  // soft drifting spray
-  const mistTex=softTex('rgba(255,255,255,0.55)','rgba(255,255,255,0)');
-  WF.mist=[];for(let k=0;k<8;k++){const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:mistTex,transparent:true,opacity:0.5,depthWrite:false}));
-    sp.userData.base=5+hash2(k,4)*4;sp.userData.y=floorY+1.2+hash2(k,6)*2.5;sp.position.set((hash2(k,2)-0.5)*7,sp.userData.y,vBot-1-hash2(k,1)*3.5);sp.scale.setScalar(sp.userData.base);fall.add(sp);WF.mist.push(sp);}
-}
-
-// bridges: rope bridges hang from a pivot above the deck so they can swing sideways
-for(const br of BRIDGES){
-  const wood=lam(0x8a6038),dark=lam(0x5a3a20),own=new THREE.Group();own.position.set(br.x,0,br.z);own.rotation.y=br.rot;scene.add(own);own.userData={ball:new THREE.Sphere(new THREE.Vector3(br.x,br.y0,br.z),30),far:450};farChunks.push(own);   // x across the bridge, z along it
-  if(br.kind==='rope'){
-    const g=new THREE.Group(),pivotY=br.pivotY;g.position.y=pivotY;own.add(g);br.group=g;
-    const ropeMat=lam(0x5a4630);
-    const part=(m,x,y,z,above)=>{m.position.set(x,y,z);m.userData={bx:x,by:y,z,above};g.add(m);};
-    for(let z=br.v0;z<=br.v1;z+=0.55){const p=new THREE.Mesh(new THREE.BoxGeometry(2.1,0.08,0.42),wood);p.castShadow=true;p.receiveShadow=true;part(p,(hash2(z*10|0,1)-0.5)*0.06,bridgeDeck(br,z)-0.04-pivotY,z,-0.04);}
-    for(const sx of [-1.05,1.05])for(let z=br.v0;z<br.v1;z+=1.5){const a=bridgeDeck(br,z)+1.0-pivotY,b=bridgeDeck(br,z+1.5)+1.0-pivotY,len=Math.hypot(1.5,b-a);
-      const r=new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03,len,4),ropeMat);r.rotation.x=Math.atan2(1.5,b-a);part(r,sx,(a+b)/2,z+0.75,1.0);
-      const v=new THREE.Mesh(new THREE.CylinderGeometry(0.015,0.015,1.0,3),ropeMat);part(v,sx,a-0.5,z,0.5);}
-    for(const [z,y] of [[br.v0,br.y0],[br.v1,br.y1]])for(const sx of [-1.2,1.2]){const post=new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.14,2.4,6),dark);post.position.set(sx,y+1.0,z);post.castShadow=true;own.add(post);}
-  }else if(br.kind==='log'){
-    // one fallen trunk across the gap, bark side up, with a few broken branch stubs
-    const N=8;for(let k=0;k<N;k++){const za=lerp(br.v0-1.5,br.v1+1.5,k/N),zb=lerp(br.v0-1.5,br.v1+1.5,(k+1)/N),ya=bridgeDeck(br,za)-0.38,yb=bridgeDeck(br,zb)-0.38,len=Math.hypot(zb-za,yb-ya);
-      const seg=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.46,len+0.05,9),lam(0x6b4a2b));seg.position.set(0,(ya+yb)/2,(za+zb)/2);seg.rotation.x=Math.atan2(zb-za,yb-ya);seg.castShadow=true;seg.receiveShadow=true;own.add(seg);}
-    for(let k=0;k<5;k++){const z=lerp(br.v0+3,br.v1-3,hash2(k,11)),side=k%2?1:-1,st=new THREE.Mesh(new THREE.CylinderGeometry(0.06,0.09,0.7,5),dark);st.position.set(side*0.45,bridgeDeck(br,z)-0.2,z);st.rotation.z=side*1.1;own.add(st);}
-    { // the torn-up root plate sits off to one side of the far end, out of the way
-      const ball=new THREE.Mesh(new THREE.DodecahedronGeometry(1.0,0),lam(0x5b3f25));ball.position.set(1.5,br.y1+0.3,br.v1+2.5);ball.scale.set(1,0.8,0.45);ball.castShadow=true;own.add(ball);}
-  }else{
-    // arched stone bridge with low parapets and two piers down to the river
-    const stone=lam(0x9a948a),stone2=lam(0x86807a);
-    for(let z=br.v0-1;z<=br.v1+1;z+=0.85){const y=bridgeDeck(br,z),slab=new THREE.Mesh(new THREE.BoxGeometry(3.3,0.55,0.88),hash2(z*7|0,2)>0.5?stone:stone2);slab.position.set(0,y-0.28,z);slab.castShadow=true;slab.receiveShadow=true;own.add(slab);
-      for(const sx of [-1.55,1.55]){const w=new THREE.Mesh(new THREE.BoxGeometry(0.32,0.65,0.86),stone2);w.position.set(sx,y+0.3,z);w.castShadow=true;own.add(w);}}
-    for(const u of [0.34,0.66]){const z=lerp(br.v0,br.v1,u),top=bridgeDeck(br,z)-0.5,bot=canyonFloor(br.a)-0.5,pier=new THREE.Mesh(new THREE.CylinderGeometry(1.1,1.5,top-bot,8),stone2);pier.position.set(0,(top+bot)/2,z);pier.castShadow=true;own.add(pier);}
-  }
-}
+const WF={};
 
 // trees, rocks, silver grass
 const blockG=makeGrid(6),bumpG=makeGrid(6),MAP_TREES=[];
@@ -561,6 +550,163 @@ function forestMat(name,mode){const k=name+mode;if(forestTex[k])return forestTex
   if(LEAFY[name]){m.alphaTest=name==='needle'?(mode==='far'?0.42:0.5):mode==='far'?0.3:0.4;m.side=THREE.DoubleSide;}
   return forestTex[k]=(LEAFY[name]||mode)?lodShader(m,mode,name==='needle'||name==='fir'):m;}
 function leafDepth(mat){return new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,map:mat.map,alphaTest:0.4});}
+// ---------------------------------------------------------------- what the bridges look like
+// How they are walked on is further up (bridgeDeck, deckAt); this only dresses that same walking line. In here x runs across
+// the bridge, z along it and y is the real height. Everything is gathered into a few meshes per bridge, made of the forest's own
+// wood, bark and rock. It has its own random numbers, so nothing else on the mountain moves
+let _hemp=null;
+function hempMat(){ // three strands laid round each other; the picture repeats round the rope and along it
+  if(_hemp)return _hemp;const N=64,cv=document.createElement('canvas');cv.width=cv.height=N;const c=cv.getContext('2d'),im=c.createImageData(N,N);
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){const t=(x/N*3+y/N)%1,s=Math.pow(Math.sin(Math.PI*t),0.55),f=0.84+0.32*hash2(Math.floor(t*9)+Math.floor(x/N*3+y/N)*31,Math.floor((y/N*3-x/N+3)*5)%15),k=(0.24+0.76*s)*f,i=(y*N+x)*4;
+    im.data[i]=Math.min(255,194*k);im.data[i+1]=Math.min(255,157*k);im.data[i+2]=Math.min(255,106*k);im.data[i+3]=255;}
+  c.putImageData(im,0,0);const t=new THREE.CanvasTexture(cv);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());
+  return _hemp=lam(0xffffff,{map:t,vertexColors:true});}
+// what buildBridge and the summit are put together from: lists of points and faces (D), filled by block, tube and lump and turned into a mesh by put
+function shapeKit(seed){
+  const V=(x,y,z)=>new THREE.Vector3(x,y,z),rnd=mulberry32(seed),rr=(a,b)=>a+(b-a)*rnd();
+  const D=()=>({p:[],u:[],c:[],i:[]});
+  const put=(own,d,mat,cast=true)=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(d.p,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(d.u,2));g.setAttribute('color',new THREE.Float32BufferAttribute(d.c,3));g.setIndex(d.i);g.computeVertexNormals();
+    const m=new THREE.Mesh(g,mat);m.castShadow=cast;m.receiveShadow=true;own.add(m);return m;};
+  const mossy=(c,m)=>[c[0]*lerp(1,0.55,m),c[1]*lerp(1,0.74,m),c[2]*lerp(1,0.32,m)];
+  // a block from its 8 corners (bit 0: x, bit 1: up, bit 2: along). grain: the axis the picture's grain follows; ku,kv: pictures per metre
+  const FACES=[[1,3,7,5,0],[0,4,6,2,0],[2,6,7,3,1],[0,1,5,4,1],[4,5,7,6,2],[0,2,3,1,2]];
+  const block=(d,k,col,grain,ku,kv)=>{const ou=rnd(),ov=rnd();for(const f of FACES){const b=d.p.length/3,n=f[4],a=[0,1,2].filter(q=>q!==n),v=a.includes(grain)?grain:a[1],u=a[0]===v?a[1]:a[0];
+    for(let q=0;q<4;q++){const w=k[f[q]],P=[w.x,w.y,w.z],c=typeof col==='function'?col(w,n,f[q]):col;d.p.push(w.x,w.y,w.z);d.u.push(ou+P[u]*ku,ov+P[v]*kv);d.c.push(c[0],c[1],c[2]);}
+    d.i.push(b,b+1,b+2,b,b+2,b+3);}};
+  // a tube along a line of points, its picture running along it; end: colour of the cut or broken end
+  const tube=(d,pts,rad,seg,col,ru,rv,{wob=0,end=null,start=null,jag=0}={})=>{const b=d.p.length/3,L=pts.length-1;let n=V(0.31,0.95,0.05),len=0,ring=null;const caps=[];
+    for(let j=0;j<=L;j++){const t=pts[Math.min(j+1,L)].clone().sub(pts[Math.max(0,j-1)]).normalize();if(Math.abs(t.dot(n))>0.95)n=V(1,0,0.1);n.sub(t.clone().multiplyScalar(t.dot(n))).normalize();const bi=t.clone().cross(n);if(j)len+=pts[j].distanceTo(pts[j-1]);
+      const r=typeof rad==='number'?rad:rad[j];ring=[];
+      for(let i=0;i<=seg;i++){const a=(i%seg)/seg*6.28318,o=n.clone().multiplyScalar(Math.cos(a)).add(bi.clone().multiplyScalar(Math.sin(a))),R=r*(1+wob*((vnoise(len*1.3+a*0.01,Math.abs(a-3.1416)*1.4+7)-0.5)*1.4+(vnoise(len*4.1+3,Math.abs(a-3.1416)*3.3)-0.5)*0.7)*(o.y>0.55?0.35:1));
+        const p=pts[j].clone().add(o.clone().multiplyScalar(R));if(jag&&j===L)p.add(t.clone().multiplyScalar(jag*(hash2(i%seg,b)-0.5)));ring.push(p);d.p.push(p.x,p.y,p.z);d.u.push(i/seg*ru,len*rv);const c=typeof col==='function'?col(p,o.y,len,j/L):col;d.c.push(c[0],c[1],c[2]);
+        if(i<seg&&j<L){const q=b+j*(seg+1)+i;d.i.push(q,q+1,q+seg+1,q+1,q+seg+2,q+seg+1);}}
+      if(j===0&&start)caps.push([ring,start,-1,pts[0].clone()]);if(j===L&&end)caps.push([ring,end,1,pts[L].clone().add(t.clone().multiplyScalar(-jag*0.6))]);}
+    for(const [R,c,s,m] of caps){const q=d.p.length/3;d.p.push(m.x,m.y,m.z);d.u.push(0.5,0.5);d.c.push(c[0]*0.7,c[1]*0.7,c[2]*0.7);R.forEach((p,i)=>{const a=i/seg*6.28318;d.p.push(p.x,p.y,p.z);d.u.push(0.5+0.2*Math.cos(a),0.5+0.2*Math.sin(a));d.c.push(c[0],c[1],c[2]);if(i<seg)s>0?d.i.push(q,q+1+i,q+2+i):d.i.push(q,q+2+i,q+1+i);});}};
+  // a lumpy boulder; col may depend on the point and on how far up it is (-1..1)
+  const lump=(d,c,sx,sy,sz,ry,col,rough=0.35,A=9,B=6)=>{const b=d.p.length/3,k=rnd()*90,cs=Math.cos(ry),sn=Math.sin(ry);for(let j=0;j<=B;j++)for(let i=0;i<=A;i++){const a=(i%A)/A*6.28318,e=j/B*Math.PI,x=Math.sin(e)*Math.cos(a),y=-Math.cos(e),z=Math.sin(e)*Math.sin(a),f=1-rough/2+rough*(vnoise(x*1.7+k+y,z*1.7+k*0.7)*0.7+vnoise(y*2.3+k,(x-z)*2.1+9)*0.5),X=x*sx*f,Z=z*sz*f;
+      d.p.push(c.x+X*cs+Z*sn,c.y+y*sy*f,c.z-X*sn+Z*cs);if(sy<sx*0.45)d.u.push(k+X*0.8,k+Z*0.8);else d.u.push(i/A*Math.max(1,Math.round((sx+sz)*1.6)),j/B*Math.max(0.5,sy*1.8));const q=typeof col==='function'?col(y):col;d.c.push(q[0],q[1],q[2]);
+      if(i<A&&j<B){const q=b+j*(A+1)+i;d.i.push(q,q+A+1,q+1,q+1,q+A+1,q+A+2);}}};
+  return {V,rnd,rr,D,mossy,block,tube,lump,put};}
+function buildBridge(br){
+  const {V,rnd,rr,D,mossy,block,tube,lump,put}=shapeKit(BRIDGES.indexOf(br)*7919+17),mesh=(d,mat,cast)=>put(own,d,mat,cast);
+  const gh=(x,z)=>groundH(...toWorld(br,x,z)),dk=z=>bridgeDeck(br,z),{v0,v1}=br;
+  const top=(x,z)=>z<v0+6||z>v1-6?Math.max(dk(z),gh(x,z)+0.06):dk(z);   // the rim bulges through the first metres of the deck: lift the boards over it
+  const own=new THREE.Group();own.position.set(br.x,0,br.z);own.rotation.y=br.rot;scene.add(own);own.userData={ball:new THREE.Sphere(V(br.x,br.y0,br.z),30),far:450};farChunks.push(own);
+  const boulder=(d,x,z,s,sink=0.3)=>{const g=rr(0.42,0.7),m=rr(0.1,0.9);lump(d,V(x,gh(x,z)+s*(0.62-sink),z),s*rr(0.95,1.3),s*rr(0.62,0.8),s*rr(0.8,1.1),rnd()*6,y=>{const e=g*lerp(0.55,1,smoothstep(-0.9,0.1,y));return mossy([e,e*0.96,e*0.88],m*smoothstep(-0.1,0.7,y));},0.75,10,7);};
+  // rope wound round a post: (x,z) as a function of height, so it follows a post that leans
+  const wind=(d,at,y0,turns,R,r)=>{const P=[],n=turns*11;for(let j=0;j<=n;j++){const a=j/11*6.28318,y=y0+j/11*r*1.95,[x,z]=at(y);P.push(V(x+Math.cos(a)*R,y+(hash2(j,turns)-0.5)*r*0.25,z+Math.sin(a)*R));}tube(d,P,r,5,[0.86,0.84,0.8],1,6);};
+
+  if(br.kind==='rope'){
+    const deck=D(),line=D(),wood=D(),rope=D(),stone=D(),tieH=1.5,off=(z,s)=>s*(1.09+0.24*Math.exp(-Math.min(z-v0,v1-z)/0.9)),railY=z=>dk(z)+1.0+(tieH-1.0)*Math.exp(-Math.max(0,Math.min(z-v0,v1-z))/1.5);
+    // boards: no two alike, greyed by the weather, a few of them snapped
+    let whole=0;for(let z=v0-0.12;z<v1+0.05;){const w=rr(0.27,0.43),za=z,zb=Math.min(z+w,v1+0.14),t=rr(0.05,0.08),yaw=rr(-0.03,0.03),k=rr(0.5,0.92),warm=rnd(),snap=++whole>5&&z<v1-4&&rnd()<0.075,s=rnd()<0.5?-1:1;if(snap)whole=0;
+      let xa=-rr(1.02,1.19),xb=rr(1.02,1.19);if(snap)s>0?xa=rr(-0.35,0.3):xb=rr(-0.3,0.35);
+      const lie=(z,h)=>{const l=top(-0.9,z),r=top(0.9,z),up=Math.max(0,top(0,z)-(l+r)/2);return x=>lerp(l,r,(x/0.9+1)/2)+up+h;},ya=lie(za,rr(-0.012,0.004)),yb=lie(zb,rr(-0.012,0.004)),tilt=snap?s*rr(0.03,0.07):rr(-0.008,0.008),c=[k*lerp(0.86,1.02,warm),k*lerp(0.83,0.88,warm),k*lerp(0.8,0.72,warm)],K=[];
+      for(let q=0;q<8;q++){const x=q&1?xb:xa,e=q&4?1:0,j=snap&&(q&1?1:-1)!==s?rr(-0.1,0.1):0;K.push(V(x+j,(e?yb:ya)(x)-(q&2?0:t)-(snap?Math.abs(x-s*1.1)*Math.abs(tilt):-x*tilt),(e?zb:za)+x*yaw));}
+      block(deck,K,(p,n)=>{const e=(Math.abs(p.x)>0.95?0.8:1)*(n===1?1:0.62);return [c[0]*e,c[1]*e,c[2]*e];},0,1.9,0.85);
+      z=zb+rr(0.018,0.055);}
+    const Z=[],n=Math.round((v1-v0)/0.5);for(let j=0;j<=n;j++)Z.push(lerp(v0,v1,j/n));
+    for(const s of [-1,1]){
+      tube(line,Z.map(z=>V(off(z,s),railY(z),z)),0.043,7,[1,0.98,0.94],1,6);
+      tube(line,Z.map(z=>V(s*0.82,dk(z)-0.11,z)),0.045,5,[0.6,0.58,0.55],1,6);   // what carries the boards
+      for(let z=v0+0.75;z<v1-0.4;z+=rr(0.88,1.0)){const x=off(z,s),y=railY(z),lo=dk(z)-0.13,e=rr(-0.05,0.05),sl=(railY(z+0.1)-railY(z-0.1))/0.2;
+        tube(line,[V(x,y,z),V(x+s*0.012,(y+lo)/2,z+e*0.6),V(s*1.0,lo,z+e)],0.019,4,[0.9,0.87,0.82],1,12);
+        tube(line,[-0.065,-0.03,0.03,0.065].map(q=>V(x,y+q*sl,z+q)),[0.046,0.064,0.064,0.046],6,[0.82,0.79,0.74],2,14);
+        tube(line,[V(s*1.02,lo+0.2,z+e),V(s*1.13,lo+0.1,z+e),V(s*1.03,lo-0.03,z+e),V(s*0.84,lo-0.02,z+e)],0.024,4,[0.8,0.77,0.72],1,12);}}
+    // four heavy posts, leaning away from the pull, wound with rope, wedged with stones and stayed to the ground behind
+    for(const [ze,q] of [[v0,-1],[v1,1]])for(const s of [-1,1]){
+      const z0=ze+q*0.12,x0=s*1.35,g=gh(x0,z0),yT=dk(ze)+tieH,H1=Math.max(yT+0.5,g+2)+rr(0,0.3),R=rr(0.19,0.225),lean=rr(0.05,0.09),lx=rr(-0.02,0.04)*s,at=y=>[x0+(y-g)*lx,z0+q*(y-g)*lean],P=[],W=[],k=rr(0.62,0.8);
+      for(let j=0;j<=9;j++){const y=lerp(g-0.5,H1,j/9),[x,z]=at(y);P.push(V(x,y,z));W.push(R*lerp(1.12,0.93,j/9));}
+      tube(wood,P,W,11,(p,up,len)=>{const h=p.y-g,m=(1-smoothstep(0.05,0.8,h))*0.6*vnoise(p.x*5,p.y*4),d=k*lerp(0.68,1,smoothstep(0,0.7,h))*(0.85+0.3*vnoise(p.x*9+p.z*9,p.y*1.2));return mossy([d,d*0.88,d*0.76],m);},2,0.8,{wob:0.16,end:[k*1.15,k*1.02,k*0.84],jag:0.09});
+      wind(rope,at,yT-0.2,5,R+0.035,0.042);wind(rope,at,Math.max(g,dk(ze))+0.22,4,R*1.06+0.035,0.04);
+      {const [x,z]=at(yT-0.2);let y=yT-0.2;tube(rope,[V(x+s*(R+0.05),y,z),V(x+s*(R+0.09),y-0.22,z+q*0.03),V(x+s*(R+0.07),y-0.48,z+q*0.02),V(x+s*(R+0.1),y-0.66,z+q*0.05)],[0.036,0.036,0.034,0.042],5,[0.88,0.85,0.8],1,6);}   // the loose end
+      {const [x,z]=at(yT),sx=x0+s*0.55,sz=z0+q*2.2,sy=gh(sx,sz),a=V(x,yT,z+q*R),b=V(sx,sy+0.24,sz),L=[];for(let j=0;j<=7;j++){const p=a.clone().lerp(b,j/7);p.y-=0.09*Math.sin(j/7*3.1416);L.push(p);}tube(rope,L,0.038,6,[0.92,0.89,0.84],1,6);
+       const st=y=>[sx-q*0,sz+q*(y-sy)*0.35];tube(wood,[-0.35,0.05,0.45].map(h=>{const [X,Z1]=st(sy+h);return V(X,sy+h,Z1);}),[0.075,0.08,0.07],7,[k*0.85,k*0.75,k*0.64],1,0.8,{end:[k,k*0.9,k*0.74]});wind(rope,st,sy+0.14,3,0.105,0.03);}
+      for(let j=0;j<5;j++){const a=(j-2)*0.62+rr(-0.2,0.2),r=R+rr(0.2,0.34);boulder(stone,x0+s*Math.cos(a)*r,z0+Math.sin(a)*r,rr(0.17,0.32));}}
+    // a few flat stones where everyone steps on and off
+    for(const [ze,q] of [[v0,-1],[v1,1]]){const zs=ze+q*0.06,k=rr(0.55,0.7);
+      tube(wood,[-1.12,-0.4,0.35,1.12].map(x=>V(x,top(x,ze)-0.24+0.02*Math.sin(x*3),zs)),[0.17,0.18,0.175,0.165],10,(p,up)=>{const d=k*lerp(0.7,1.05,smoothstep(-0.6,0.8,up));return mossy([d,d*0.88,d*0.76],0.35*vnoise(p.x*2,up*2+5)*smoothstep(0,0.8,up));},2,0.8,{wob:0.12,start:[k*1.1,k,k*0.82],end:[k*1.1,k,k*0.82]});   // the sill the first board rests on
+      for(let j=0;j<9;j++){const x=(j%3-1)*0.62+rr(-0.12,0.12),z=ze+q*(0.62+(j/3|0)*0.62+rr(-0.1,0.1)),g=rr(0.4,0.58),m=rr(0.1,0.7);lump(stone,V(x,gh(x,z)-0.035,z),rr(0.27,0.38),0.08,rr(0.24,0.33),rnd()*3,y=>mossy([g,g*0.96,g*0.88],m*vnoise(x*3+y,z*3)),0.6,10,5);}}
+    // these two move with the swing: remember where every point hangs when the bridge is still
+    br.swing={a:0,w:0,parts:[mesh(deck,forestMat('wood','')),mesh(line,hempMat())].map(m=>{const g=m.geometry,p=g.attributes.position,N=p.count,s=new Float32Array(N),h=new Float32Array(N),l=new Float32Array(N);for(let i=0;i<N;i++){const z=p.getZ(i);s[i]=bridgeSpanU(br,z);h[i]=p.getY(i)-dk(z);l[i]=Math.min(0,Math.max(...[-0.9,0,0.9].map(x=>gh(x,z)+0.04-top(x,z))));}   // l: how far it can sag before it lies on the bank
+      p.usage=THREE.DynamicDrawUsage;g.computeBoundingSphere();g.boundingSphere.radius+=2.5;return {p,b:p.array.slice(),s,h,l};})};
+    mesh(wood,forestMat('wood',''));mesh(rope,hempMat());mesh(stone,forestMat('rock',''));
+
+  }else if(br.kind==='log'){
+    // one pine blown over the gap. It is widest at the root, which lies to the left of where you step on, so the plate of roots marks the crossing from afar without barring it
+    const bark=D(),root=D(),pale=D(),stone=D(),LR=5.2,zR=v0-LR,zT=v1+1.8,N=116,P=[],W=[],H=[];
+    for(let j=0;j<=N;j++){const z=lerp(zR,zT,j/N),b=clamp((v0-z)/LR,0,1),x=-2.5*Math.pow(b,1.5)+0.07*Math.sin(z*0.23+1)*(1-b),r=lerp(0.6,0.4,clamp((z-v0)/(v1-v0),0,1))*(1+0.28*b*b);
+      H.push(z<v0?Math.max(lerp(top(0,v0),gh(x,z)+1.35,smoothstep(0,1,b)),gh(x,z)+0.16):z>v1?Math.max(dk(v1)-0.1*(z-v1),gh(x,z)+0.1):z<v0+6||z>v1-6?Math.max(dk(z),gh(x,z)+0.03):dk(z));P.push(V(x,0,z));W.push(r);}
+    for(let q=0;q<12;q++)for(let j=1;j<N&&P[j].z<v0+0.2;j++)H[j]=(H[j-1]+2*H[j]+H[j+1])/4;   // ease it off the bank
+    P.forEach((p,j)=>p.y=H[j]+0.015-W[j]*0.985);
+    tube(bark,P,W,24,(p,up,len,u)=>{const red=smoothstep(0.4,1,u+(vnoise(p.z*0.7,up*2)-0.5)*0.5),w=smoothstep(0.78,0.98,up)*(0.3+0.7*vnoise(p.z*1.7,p.x*5))*smoothstep(v0-1.5,v0+0.5,p.z),k=lerp(0.3,0.56,smoothstep(-0.9,0.6,up))*(0.8+0.4*vnoise(p.z*2.1,up*3+4)),m=smoothstep(0.45,0.8,vnoise(p.z*0.55+3,up*1.5))*smoothstep(-0.2,0.6,up)*(1-w)*(1-u*0.6)*0.75;
+      const c=[k*lerp(1.04,1.34,red),k*lerp(0.9,0.86,red),k*lerp(0.8,0.6,red)];return mossy([lerp(c[0],0.84,w*0.5),lerp(c[1],0.68,w*0.5),lerp(c[2],0.52,w*0.5)],m);},2,0.5,{wob:0.12,end:[1.25,1.0,0.74],jag:0.7});
+    // the broken end and the stubs show pale splintered wood
+    const splint=(p,d,r,n)=>{for(let q=0;q<n;q++){const s=V(rr(-1,1),rr(-1,1),rr(-1,1)).cross(d).normalize().multiplyScalar(r*rr(0.1,0.8)),a=p.clone().add(s);tube(pale,[a.clone().addScaledVector(d,-r*0.8),a.clone().addScaledVector(d,r*rr(0.2,0.8)),a.clone().addScaledVector(d,r*rr(1,2.6))],[r*0.3,r*0.22,r*0.03],4,[0.92,0.74,0.54],1,1.5);}};
+    splint(P[N].clone(),V(0.05,0.05,1).normalize(),0.36,12);
+    // branch stubs, never on top where you walk; a few long dead ones hang below
+    for(let q=0;q<21;q++){const j=8+Math.floor((q+rnd()*0.8)/21*(N-14)),s=rnd()<0.5?-1:1,long=q%5===3,e=long?rr(-1.1,-0.35):rr(-0.9,0.28),d=V(s*Math.cos(e),Math.sin(e),rr(0.15,0.75)).normalize(),L=long?rr(1.3,2.3):rr(0.22,0.75),r=long?rr(0.07,0.1):rr(0.06,0.115),a=P[j].clone().addScaledVector(d,W[j]*0.75),pts=[a],rad=[r*1.35],n=long?6:3;let g=d.clone();
+      for(let k=1;k<=n;k++){g.add(V(rr(-0.16,0.16),rr(-0.14,0.1),rr(-0.12,0.16))).normalize();pts.push(pts[k-1].clone().addScaledVector(g,(L+W[j]*0.3)/n));rad.push(r*lerp(1,long?0.3:0.75,k/n));}
+      const k=rr(0.42,0.6);tube(bark,pts,rad,7,(p,up)=>[k*(1.05+0.2*up),k*0.88,k*0.76],1,0.62,{wob:0.12,end:[1.2,0.95,0.7],jag:0.05});if(!long)splint(pts[n],g,rad[n],4);
+      else for(let t=2;t<n;t++){const f=g.clone().add(V(rr(-0.8,0.8),rr(-0.9,0.3),rr(-0.6,0.8))).normalize(),l=rr(0.3,0.7);tube(bark,[pts[t],pts[t].clone().addScaledVector(f,l*0.5),pts[t].clone().addScaledVector(f,l).add(V(0,-0.05,0))],[rad[t]*0.5,rad[t]*0.35,0.008],4,[k,k*0.86,k*0.74],1,0.8);}}
+    // the torn-up plate: a wall of soil held together by roots
+    const C=P[0].clone(),ax=P[0].clone().sub(P[3]).normalize(),ex=V(0,1,0).cross(ax).normalize(),ey=ax.clone().cross(ex),ry=Math.atan2(ax.x,ax.z),soil=y=>{const k=rr(0.3,0.42);return [k*1.02,k*0.76,k*0.56];};
+    lump(stone,C.clone().addScaledVector(ax,0.1),1.12,1.08,0.36,ry,soil,0.9,22,14);
+    for(let q=0;q<34;q++){const a=rnd()*6.283,r=rr(0.3,1.1);lump(stone,C.clone().addScaledVector(ex,Math.cos(a)*r).addScaledVector(ey,Math.sin(a)*r).addScaledVector(ax,rr(0.05,0.42)),rr(0.1,0.26),rr(0.09,0.22),rr(0.08,0.18),rnd()*6,soil,0.9,7,5);}
+    for(let q=0;q<54;q++){const a=q/54*6.283*3+rr(-0.12,0.12),big=q%4===0,L=big?rr(1.5,2.2):rr(0.9,1.7),r0=big?rr(0.13,0.2):rr(0.045,0.1),n=9,pts=[],rad=[];let d=ex.clone().multiplyScalar(Math.cos(a)).addScaledVector(ey,Math.sin(a)).addScaledVector(ax,rr(-0.1,0.55)).normalize(),p=C.clone().addScaledVector(ax,rr(0.1,0.42)).addScaledVector(d,big?0.15:rr(0.2,0.6));
+      for(let j=0;j<=n;j++){pts.push(p.clone());rad.push(r0*Math.pow(1-j/n*0.94,0.8));d.add(V(rr(-0.32,0.32),rr(-0.34,0.24),rr(-0.32,0.32))).normalize();p.addScaledVector(d,L/n);const g=gh(p.x,p.z)+0.02;if(p.y<g)p.y=lerp(p.y,g,0.7);}
+      const k=rr(0.42,0.68),col=()=>{const e=k*rr(0.92,1.08);return [e,e*0.8,e*0.63];};tube(root,pts,rad,big?8:5,col,1,0.6,{wob:0.15});
+      for(let j=3;j<n;j+=big?1:2){const f=d.clone().add(V(rr(-1,1),rr(-1.2,0.5),rr(-1,1))).normalize(),l=rr(0.25,0.7);tube(root,[pts[j],pts[j].clone().addScaledVector(f,l*0.5),pts[j].clone().addScaledVector(f,l).add(V(0,-l*0.25,0))],[rad[j]*0.45+0.006,rad[j]*0.25+0.004,0.004],4,col,1,0.8);}}
+    for(let q=0;q<16;q++){const a=rnd()*6.283,r=rr(0.7,2.1),x=C.x+Math.cos(a)*r,z=C.z+Math.sin(a)*r*0.8-0.3;if(x>-1.3)continue;const s=rr(0.1,0.3);lump(stone,V(x,gh(x,z)+s*0.2,z),s*1.3,s*0.7,s,rnd()*6,rnd()<0.5?soil:()=>[0.52,0.5,0.46],0.7,7,5);}
+    // stones it has settled between
+    for(const [ze,q] of [[v0,-1],[v1,1]])for(let j=0;j<8;j++){const s=j%2?1:-1;boulder(stone,s*rr(0.85,1.35),ze+q*rr(-0.4,1.3),rr(0.18,0.38));}
+    mesh(bark,forestMat('bark',''));mesh(root,forestMat('oak',''));mesh(pale,forestMat('wood',''));mesh(stone,forestMat('rock',''));
+    br.plate=toWorld(br,C.x,C.z);   // solid, but only entered once the forest is planted, so no tree shifts because of it
+
+  }else{
+    // a rainbow bridge (홍예교): one arch of cut blocks sprung from wall to wall, rubble filling the shoulders, flagstones on top
+    const st=D(),leaf=D(),W=1.7,DARK=[0.24,0.23,0.2],shut=(c,k=0.4)=>[c[0]*k,c[1]*k,c[2]*k],
+      sill=(x,z)=>{const o=Math.max(v0-z,z-v1);return o>0?Math.max(lerp(dk(z),gh(x,z)+0.05,clamp(o/1.1,0,1)),gh(x,z)+0.05):top(x,z);},granite=(a=0.6,b=0.98)=>{const g=rr(a,b),w=rnd();return [g*lerp(0.97,1.04,w),g,g*lerp(1,0.92,w)];};
+    const wallAt=(s,y)=>{let z=s*2;while(Math.abs(z)<34&&gh(0,z)<y)z+=s*0.2;return z;};   // where the gorge wall stands at height y
+    const zm=(v0+v1)/2,yc=dk(zm)-1.5;let ys=yc-4,zl=0,zr=0;for(;;ys-=0.2){zl=wallAt(-1,ys)-0.7;zr=wallAt(1,ys)+0.7;if(yc-ys>=0.86*(zr-zl)/2||yc-ys>18)break;}
+    const zc=(zl+zr)/2,a=(zr-zl)/2,ryy=yc-ys,ring=(t,e)=>[ys+(ryy+e)*Math.sin(t),zc-(a+e)*Math.cos(t)];   // t: 0 at the left foot, PI at the right; e: outward from the inner curve
+    const arc=(d,x0,x1,t0,t1,e0,e1,col)=>{const K=[];for(let q=0;q<8;q++){const [y,z]=ring(q&4?t1:t0,q&2?e1:e0);K.push(V(q&1?x1:x0,y,z));}block(d,K,col,-1,0.75,0.75);};
+    const n=Math.round(Math.PI*Math.sqrt((a*a+ryy*ryy)/2)/0.78)|1,dt=Math.PI/n,gap=0.013/a;
+    for(let i=0;i<n;i++){const t0=i*dt+gap,t1=(i+1)*dt-gap,cut=i%2?[-W-0.12,-0.62,0.55,W+0.12]:[-W-0.12,0.05,W+0.12],key=i===(n-1)/2;arc(st,-W-0.03,W+0.03,i*dt,(i+1)*dt,0.07,0.62,DARK);
+      for(let q=0;q<cut.length-1;q++){const c=granite(0.68,1),j=rr(-0.025,0.02),f=rr(0,0.03),m=rr(0,0.55);arc(st,cut[q]+(q?0.012:-f),cut[q+1]-(q<cut.length-2?0.012:-f),t0,t1,j,0.72+(key?0.14:rr(0,0.05)),(p,n)=>n===2||(n===0&&Math.abs(p.x)<W)?shut(c):mossy(c,m*vnoise(p.z*0.8+i,p.y*0.8)));}}
+    // the feet stand on a ledge of bigger blocks let into the wall
+    for(const s of [-1,1])for(let q=0;q<3;q++){const x0=-W-0.3+q*(2*W+0.6)/3+0.012,x1=-W-0.3+(q+1)*(2*W+0.6)/3-0.012,z=s<0?zl:zr,za=s<0?z-1.4:z-0.28,zb=s<0?z+0.28:z+1.4,c=granite(0.6,0.85),K=[];for(let b=0;b<8;b++)K.push(V(b&1?x1:x0,ys-(b&2?0.01:0.62),b&4?zb:za));block(st,K,p=>mossy(c,0.5*vnoise(p.x*2,p.z*2+q)),-1,0.75,0.75);}
+    // shoulders: a dark core, faced with field stones of every size
+    const low=(z,e)=>{const u=(z-zc)/(a+e);return Math.abs(u)<1?ys+(ryy+e)*Math.sqrt(1-u*u):-1e9;};
+    for(const s of [-1,1]){const x=s*(W-0.05),M=120,b=st.p.length/3;for(let j=0;j<=M;j++){const z=lerp(v0-1,v1+1,j/M),hi=sill(x,z)-0.16,lo=Math.min(hi,Math.max(low(z,0.3),Math.min(gh(x,z)-0.8,hi),ys-1.2));for(const y of [lo,hi]){st.p.push(x,y,z);st.u.push(z*0.7,y*0.7);st.c.push(...DARK);}if(j<M){const q=b+j*2;s>0?st.i.push(q,q+1,q+3,q,q+3,q+2):st.i.push(q,q+3,q+1,q,q+2,q+3);}}
+      // every stone is the patch of wall nearer to its own spot than to its neighbours', so they lock together like laid rubble
+      const S=[],cw=0.72,ch=0.5,rows=Math.ceil((dk(zm)-ys+1)/ch),cols=Math.ceil((v1-v0+3)/cw);for(let r=0;r<rows;r++)for(let q=0;q<cols;q++)S.push([v0-1.5+(q+(r%2)*0.5+rr(-0.36,0.36))*cw,ys-0.6+(r+rr(-0.33,0.33))*ch]);
+      for(let r=0;r<rows;r++)for(let q=0;q<cols;q++){const [sz,sy]=S[r*cols+q];let R=[[-1,-0.8],[1,-0.8],[1,0.8],[-1,0.8]];
+        for(let a=Math.max(0,r-2);a<=Math.min(rows-1,r+2);a++)for(let b=Math.max(0,q-3);b<=Math.min(cols-1,q+3);b++){if(a===r&&b===q)continue;const nz=S[a*cols+b][0]-sz,ny=S[a*cols+b][1]-sy,l=Math.hypot(nz,ny),lim=l/2-0.014,O=[],f=t=>(t[0]*nz+t[1]*ny)/l-lim;for(let i=0;i<R.length;i++){const A=R[i],B=R[(i+1)%R.length],fa=f(A),fb=f(B);if(fa<=0)O.push(A);if(fa*fb<0){const t=fa/(fa-fb);O.push([lerp(A[0],B[0],t),lerp(A[1],B[1],t)]);}}R=O;}
+        if(R.length<3)continue;const C=[];for(let i=0;i<R.length;i++){const A=R[i],B=R[(i+1)%R.length],l=Math.hypot(A[0]-B[0],A[1]-B[1]);if(l<0.05)C.push([(A[0]+B[0])/2,(A[1]+B[1])/2]);else for(const t of [Math.min(0.3,0.06/l),1-Math.min(0.3,0.06/l)])C.push([lerp(A[0],B[0],t),lerp(A[1],B[1],t)]);}   // corners knocked off
+        const E=C.map(([z,y])=>[z,Math.min(y,dk(sz+z)-0.06-sy)]);if(E.some(([z,y])=>sy+y<low(sz+z,0.12))||E.every(([z,y])=>gh(s*W,sz+z)>sy+y+0.1||sy+y<ys-0.5)||E.every(([z,y])=>sy+y>dk(sz+z)-0.1)||sz<v0-1||sz>v1+1||(sy<ys+0.1&&Math.abs(sz-zc)<a+0.4))continue;
+        const c=granite(0.42,0.8),m=clamp((vnoise(sz*0.45+s*9,sy*0.5)-0.4)*1.9+rr(-0.2,0.2),0,0.9),B0=st.p.length/3,A=E.length,out=rr(0.03,0.09),mid=E.reduce((t,e)=>[t[0]+e[0]/A,t[1]+e[1]/A],[0,0]),tw=rr(-0.05,0.05),ou=rnd();
+        for(const [k,X,e] of [[1,-0.04,0.4],[0.95,out*0.55,0.85],[0.8,out,1]])for(const [z,y] of E){const Z=mid[0]+(z-mid[0])*k,Y=mid[1]+(y-mid[1])*k,c1=shut(mossy(c,m*clamp(0.7+Y*1.5,0.2,1)),e);st.p.push(s*(W+X+(k<1?tw*Y:0)),sy+Y,sz+Z);{const g=k===1?1.14:1;st.u.push(ou+(sz+Z*g)*1.1,(sy+Y*g)*1.1);}st.c.push(...c1);}
+        {const c1=mossy(c,m*0.8);st.p.push(s*(W+out+0.012),sy+mid[1],sz+mid[0]);st.u.push(ou+(sz+mid[0])*1.1,(sy+mid[1])*1.1);st.c.push(...c1);}
+        for(let i=0;i<A;i++){const j=(i+1)%A,F=[[B0+2*A+i,B0+2*A+j,B0+3*A]];for(const o of [0,A])F.push([B0+o+i,B0+o+j,B0+o+A+j],[B0+o+i,B0+o+A+j,B0+o+A+i]);for(const f of F)s>0?st.i.push(f[0],f[2],f[1]):st.i.push(f[0],f[1],f[2]);}}}
+    // the way over: worn flagstones, moss toward the sides, on a dark bed
+    const flat=(x0,x1,z0,z1,up,thick,col,bev=0)=>{const K=[];for(let q=0;q<8;q++){const i=q&2?bev:0,x=q&1?x1-i:x0+i,z=q&4?z1-i:z0+i;K.push(V(x,(q&2?up[q&1|(q&4?2:0)]:up[q&1|(q&4?2:0)]-thick),z));}block(st,K,col,-1,1.1,1.1);};
+    const lie=(x0,x1,z0,z1,h=0)=>[sill(x0,z0)+h,sill(x1,z0)+h,sill(x0,z1)+h,sill(x1,z1)+h];
+    for(let z=v0-1.1;z<v1+1.1;){const l=rr(0.58,1.02),z1=Math.min(z+l,v1+1.2),k=2+(rnd()*2.6|0),cut=[-1.5];for(let q=1;q<k;q++)cut.push(lerp(-1.5,1.5,q/k)+rr(-0.22,0.22));cut.push(1.5);flat(-1.6,1.6,z,z1,lie(-1.6,1.6,z,z1,-0.022),0.3,p=>{const e=0.8+0.4*vnoise(p.z*2,p.x*3);return [0.27*e,0.3*e,0.16*e];});
+      for(let q=0;q<k;q++){const c=granite(0.44,0.7),h=rr(-0.018,0.006),x0=cut[q]+0.011,x1=cut[q+1]-0.011;flat(x0,x1,z+0.011,z1-0.011,lie(x0,x1,z,z1,h),0.12,(p,n)=>n!==1?shut(c,0.5):mossy(c,clamp((Math.abs(p.x)-0.6)*1.2,0,1)*0.95*vnoise(p.z*1.1,p.x*2+5)),0.018);}
+      z=z1;}
+    for(const s of [-1,1]){const span=(a,b)=>s>0?[a,b]:[-b,-a];   // an edge course that throws a shadow line, and a low kerb of long stones to sit on
+      for(const [xa,xb,h0,h1,l0,l1,bev] of [[1.5,1.93,0.03,0.33,0.8,1.35,0.02],[1.45,1.77,0.36,0.34,0.55,1.05,0.03],[1.4,1.83,0.56,0.2,1.05,1.7,0.055]])
+        for(let z=v0-1.05;z<v1+1.05;){const z1=Math.min(z+rr(l0,l1),v1+1.15),c=granite(0.5,0.8),[x0,x1]=span(xa+rr(-0.015,0.015),xb+rr(-0.015,0.015)),m=rr(0.1,0.95),h=h0+rr(-0.012,0.012);flat(x0,x1,z+0.012,z1-0.012,lie(x0,x1,z,z1,h),h1,(p,n)=>n===2?shut(c,0.5):mossy(c,m*(n===1?1:0.55)*vnoise(p.z*1.3+s*4,p.y*2)),bev);z=z1;}
+      for(const z of [v0-1.35,v1+1.35]){const x=s*1.62,g=Math.min(gh(x,z),dk(z)),c=granite(0.55,0.75),y=Math.max(gh(x,z),dk(z)-0.1)+0.92,K=[];for(let b=0;b<8;b++){const r=b&2?0.17:0.2;K.push(V(x+(b&1?r:-r),b&2?y:g-0.4,z+(b&4?r:-r)));}block(st,K,p=>mossy(c,0.5*(1-smoothstep(0.1,0.7,p.y-g))),-1,0.75,0.75);   // end posts with a bud on top
+        lump(st,V(x,y+0.03,z),0.21,0.06,0.21,0,c,0.05,12,6);lump(st,V(x,y+0.17,z),0.155,0.17,0.155,0,k=>mossy(c,0.45*smoothstep(0,0.8,k)),0.05,12,7);}}
+    // maple leaves blown against the kerbs
+    for(let q=0;q<420;q++){const s=rnd()<0.5?-1:1,x=s*(1.36-Math.pow(rnd(),2)*1.3),z=rr(v0-0.8,v1+0.8),y=sill(x,z)+0.012+rnd()*0.015,r=rr(0.035,0.065),t=rnd()*6.3,b=leaf.p.length/3,c=[[0.6,0.24,0.12],[0.66,0.38,0.14],[0.42,0.27,0.15],[0.7,0.5,0.2]][rnd()*4|0];for(let k=0;k<4;k++){const f=t+k*1.571,w=k%2?0.55:1;leaf.p.push(x+Math.cos(f)*r*w,y+rr(0,0.022),z+Math.sin(f)*r*w);leaf.u.push(0,0);leaf.c.push(...c);}leaf.i.push(b,b+2,b+1,b,b+3,b+2);}
+    mesh(st,forestMat('rock',''));mesh(leaf,lam(0xffffff,{vertexColors:true,side:THREE.DoubleSide}),false);
+  }
+}
+for(const br of BRIDGES)buildBridge(br);
+
 // shuffles the leaf cards (6 indices each), so drawing only the first part of them thins a tree evenly
 function mixQuads(a){if(a.mixed)return;a.mixed=true;for(let i=a.length/6-1;i>0;i--){const j=hash2(i,a.length)*(i+1)|0;for(let k=0;k<6;k++){const t=a[i*6+k];a[i*6+k]=a[j*6+k];a[j*6+k]=t;}}}
 const nearSets=[],CHUNK=240;let nearX=1e9,nearZ=1e9;
@@ -570,6 +716,165 @@ function chunksOf(list){const cells={};for(const t of list){const c=Math.floor(t
     return [L,new THREE.Sphere(lo.clone().add(hi).multiplyScalar(0.5),lo.distanceTo(hi)/2+8)];});}
 function chunkMesh(geo,mat,L,ball,fn,shadow,far){const g=new THREE.BufferGeometry();for(const a in geo.attributes)g.setAttribute(a,geo.attributes[a]);g.setIndex(geo.index);g.boundingSphere=ball;
   const m=instMesh(g,mat,L,fn,shadow);m.frustumCulled=true;m.userData={ball,far:far||900};farChunks.push(m);return m;}
+// the gorge walls (계곡 절벽): a skin of broken granite over the even slope of the ground, upright faces with ledges between them, parted
+// by joints. Only to look at: you slide down the same slope as before, and at the rim and at the foot the skin goes flush with it.
+// A stretch is put together the first time you come near it, so loading takes no longer
+const CLIFF_FAR=360,CLIFFS=[],cliffMat=lam(0xffffff,{vertexColors:true});
+cliffMat.onBeforeCompile=s=>{s.uniforms.uRock=uRock;s.uniforms.uMoss=uMoss;s.uniforms.uCliff=uCliff;   // aC: metres along and up the face, moss, earth
+  s.vertexShader='attribute vec4 aC;varying vec4 vC;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvC=aC;');
+  s.fragmentShader='uniform sampler2D uRock,uMoss,uCliff;varying vec4 vC;\n'+s.fragmentShader.replace('#include <color_fragment>',`
+    vec3 a=texture2D(uCliff,vC.xy*.0714).rgb,b=texture2D(uCliff,vC.xy*vec2(.0193,.0231)+.37).rgb,r=texture2D(uRock,vC.xy*.55).rgb;
+    vec3 stone=mix(vec3(.5),a,.86)*mix(vec3(1.),b*2.,.34)*mix(vec3(1.),r*1.96,.5)*mix(vec3(.39,.38,.35),vec3(.49,.45,.39),smoothstep(.38,.62,b.g));
+    float e=(r.g-.5)*.55+(a.g-.5)*.9,kE=smoothstep(.40,.62,vC.w+e)*step(.01,vC.w),kM=smoothstep(.42,.62,vC.z+e)*step(.01,vC.z);
+    stone=mix(stone,mix(vec3(.16,.12,.085),vec3(.29,.23,.165),r.g),kE*.85);
+    stone=mix(stone,texture2D(uMoss,vC.xy*.8).rgb*vec3(.60,.62,.40),kM*.78);
+    diffuseColor.rgb*=stone*vColor*2.;`);};
+const cliffJoint=i=>(i+0.5+(hash2(i,811)-0.5)*0.72)*5.4;   // where joint i cuts the wall, in metres along the river
+// the same skin goes round the cliff band (절벽 띠) up on the mountain: q is 2 there, and the path runs along the foot of the wall, from one gap round to it again
+const BAND=[],cliffPath=q=>q===2?BAND:RIVER,cliffO=q=>q===2?11000:q>0?0:5000;
+{const at=a=>polar(a,cliffR(a)+12);for(let s=0;s<CLIFF.r*Math.PI*2;s+=2.5){const a=CLIFF.gaps[0].a+s/CLIFF.r,[x,z]=at(a),[x0,z0]=at(a-0.004),[x1,z1]=at(a+0.004),l=Math.hypot(x1-x0,z1-z0);BAND.push({x,z,a,y:0,tx:(x1-x0)/l,tz:(z1-z0)/l});}}
+// one line down the wall at s metres along the river, on its side q (1: the summit's): how far out from the river the ground stands at a height, and what is in the way there
+function cliffLine(s,q){
+  const PA=cliffPath(q),f=s/2.5,i=Math.min(PA.length-2,f|0),t=f-i,A=PA[i],B=PA[i+1],x=lerp(A.x,B.x,t),z=lerp(A.z,B.z,t),tx=lerp(A.tx,B.tx,t),tz=lerp(A.tz,B.tz,t),up=q===2;let y=lerp(A.y,B.y,t);
+  const e=up?(cliffD(x-tz*5,z+tx*5)>-12?1:-1):riverD(x-tz*5,z+tx*5)>0?q:-q,at=d=>[x-tz*d*e,z+tx*d*e],G=[];for(let d=3;d<=36;d+=0.5)G.push(groundH(...at(d)));
+  let k=7,lim=1e9;if(up){for(;k<30;k++)if(G[k+2]-G[k]>1.4&&G[k+4]-G[k+2]>1.4)break;const k1=k+3;while(k>4&&G[k]-G[k-1]>0.46)k--;y=G[k];lim=3.35+k*0.5;k=k1;}   // lim: the foot of the wall up there, where people walk: nothing hangs out over it
+  for(;k<G.length-6;k++)if(G[k+2]-G[k]<1.1&&G[k+4]-G[k+2]<1.1)break;   // the rim, where it stops being a wall
+  const rim=G[k],[wu,wv]=toLocal(CASCADE,...at(6));let w=up?smoothstep(5,9,rim-y)*(1-smoothstep(0.02,0.2,cliffGap(...at(12))))*(1-smoothstep(6,11,Math.max(...[8,11,14,17].map(d=>sampleGrid(CRAG,...at(d)))))):smoothstep(6.5,11,rim-y)*(1-smoothstep(0.03,0.22,lerp(fordW(A.a),fordW(B.a),t)))*smoothstep(12,40,MAP_R+20-Math.hypot(x,z)),tame=1;
+  if(!up&&Math.abs(wv)<30&&wv>0)w*=smoothstep(5.6,11.5,Math.abs(wu));   // the waterfall has rock of its own
+  if(!up)for(const b of BRIDGES){const [u,v]=toLocal(b,...at(6));if(Math.abs(v)<30)tame=Math.min(tame,smoothstep(b.K.half+1.2,b.K.half+6,Math.abs(u)));}   // nothing sticks out into the bridges
+  const D=Y=>{Y=Math.max(Y,y+0.1);if(Y>=rim)return 3+k*0.5+(Y-rim)*1.2;let j=k;while(j>0&&G[j-1]>Y)j--;return j?3+(j-(G[j]-Y)/Math.max(0.05,G[j]-G[j-1]))*0.5:3;};
+  return {s,q,at,e,y,rim,w,tame,D,tx,tz,lim};}
+const CLIFF_N=6;
+const cliffOpen=(i,q)=>i%20===0||hash2(i+cliffO(q),644)<0.52,cliffRoot=(i,q)=>{while(i>0&&!cliffOpen(i,q))i--;return i;};   // not every joint is open: some blocks are two or three times as wide
+// block (i, j), counted along the river and down from the rim: the height of its top, how far its edge stands out there and how far its foot
+function cliffBlock(i,q,L){
+  const o=cliffO(q),h=(j,k)=>hash2(i*3+o+k*977,j*17+k*31+5),sm=L.s,y0=L.rim-0.1,y1=L.y-0.8,Y=[y0];
+  for(let j=1;j<CLIFF_N;j++)Y.push(lerp(y0,y1,clamp((j+(vnoise(sm/26+o,j*9.3+40)-0.5)*1.5+(h(j,1)-0.5)*0.62)/CLIFF_N,(j-0.45)/CLIFF_N,(j+0.45)/CLIFF_N)));Y.push(y1);
+  const big=y=>1.5*smoothstep(0.42,0.82,vnoise(sm/15+o*0.7,y/19+30))*smoothstep(0.8,5.5,y0-y)*smoothstep(1,6,y-L.y),out=[],foot=[];
+  for(let j=0;j<CLIFF_N;j++){const P=Y[j]-Y[j+1];foot.push(0.2+0.28*h(j,3)*(j<CLIFF_N-1?1:0.3)+big(Y[j+1]));out.push(j?Math.max(foot[j-1]+0.04,Math.min(1.9,big(Y[j])+0.1+P*0.21*(h(j,2)<0.24?0.15:0.55+0.85*h(j,4)))):0.1+0.16*h(0,5));}
+  return {Y,out,foot,tone:j=>0.86+0.26*h(j,6)};}
+function cliffBuild(i0,i1,q){
+  const p=[],col=[],aC=[],outs=[],idx=[],R=CLIFF_N*5+3,o=cliffO(q),end=(cliffPath(q).length-2)*2.5;let prev=-1,was=0;
+  const bend=(i,y)=>1.15*(vnoise(i*7.3+o+20,y*0.23+40)-0.5)+0.4*(vnoise(i*3.1+o+5,y*0.95+60)-0.5);   // the joints do not run dead straight
+  const column=(s,i,side,f)=>{const L=cliffLine(s,q),b=p.length/3,g=cliffRoot(i,q),U=hash2(g+o,641)*14,W=hash2(g+o,642)*14;   // every block shows another part of the picture
+    const B=cliffBlock(g,q,L),n1=k=>vnoise(s*0.62+o,k*2.7+60)-0.5;let row=0;
+    const add=(y,out,shade,moss,earth)=>{const n=(vnoise(s*0.9+o*0.3,y*0.8+50)-0.5),lo=0.22*smoothstep(1.2,5,L.rim-y),k=lerp(lo,1,L.tame),dy=L.D(y),P=Math.min(L.lim<1e8?Math.max(dy-L.lim,-0.4):9,(Math.min(out,out*k+(0.02+0.45*lo)*(1-k))+(row>1?n*0.3*k:n*0.16))*L.w-(1-L.w)*0.4),[x0,z0]=L.at(dy-P),sh=lerp(bend(i,y),bend(i+1,y),f),x=x0+L.tx*sh,z=z0+L.tz*sh,wet=1-smoothstep(0.1,1.5,y-L.y+n),e=shade*lerp(1.16,0.68,wet)*(side?0.88:1);
+      p.push(x,y,z);col.push(e,e*lerp(0.985,1.0,moss),e*0.97);aC.push(s+U+P*0.5,y*1.04+W-P*0.8,moss,earth);outs.push(P);row++;};
+    const mossy=(y,k)=>clamp(k+0.62*(vnoise(s*0.13+o+9,y*0.16+20)-0.5)+0.4*(vnoise(s*0.55+o,y*0.5+70)-0.5)+0.5*(1-smoothstep(0.4,3.6,y-L.y)),0,1);
+    add(L.rim-0.35,-1.3,0.8,mossy(L.rim,0.05),0.7);add(L.rim-0.12+n1(1)*0.2,-0.05,0.95,mossy(L.rim,0.05),0.5);
+    for(let j=0;j<CLIFF_N;j++){const yt=B.Y[j]-(j?0:0.35)+n1(j+3)*0.35*(j?1:0.4),yb=B.Y[j+1],P=yt-yb,oE=B.out[j],oF=B.foot[j],t=B.tone(j),run=Math.max(0,oE-(j?B.foot[j-1]:oE)),lie=smoothstep(0.15,0.8,run);
+      if(j)add(yt+0.1+0.28*run,B.foot[j-1],lerp(0.86,0.60,lie),mossy(yt,0.12+0.32*lie),0.75*lie);else add(yt+0.12,oE*0.6,t,mossy(yt,0.1),0.3);
+      add(yt-0.05,oE,1.14*t,mossy(yt,0.05+0.34*lie),0.35*lie);
+      const on=(f,k)=>{const y=yt-f*P;return [y,lerp(oE,oF,f)+n1(j*7+k)*0.12];};   // straight down from edge to foot
+      {const y=yt-Math.min(0.4,P*0.2),f=(yt-y)/P;add(y,lerp(oE,oF,f)+0.02,1.04*t,mossy(y,-0.05),0);}
+      {const [y,u]=on(0.45,1);add(y,u,0.98*t,mossy(y,-0.05),0);}{const [y,u]=on(0.78,2);add(y,u,0.86*t,mossy(y,0),0);}}
+    add(L.y-0.8,B.foot[CLIFF_N-1],0.6,0.3,0);return [b,L];};
+  for(let i=i0;i<=i1;i++){const a=cliffJoint(i),c=cliffJoint(i+1),n=i===i1?0:Math.max(2,Math.round((c-a)/1.7)),open=cliffOpen(i,q);
+    for(let k=open||i===i1?0:1;k<=n;k++){const s=i===i1?a+0.13:lerp(a+0.13,c-0.13,k/n);if(s<1||s>end)continue;const [b,L]=column(s,i,k===0&&open||k===n&&cliffOpen(i+1,q),n?k/n:0);
+      if(prev>=0&&(L.w>0||was>0)){let A=prev,Z=b;
+        if(!k){const n=p.length/3;for(const c of [prev,b])for(let r=0;r<R;r++){const v=c+r,dk=0.66+0.24*hash2(i+o,643);for(let t=0;t<3;t++){p.push(p[v*3+t]);col.push(col[v*3+t]*dk);}aC.push(i*5.3+(c===b?0.25+Math.abs(outs[b+r]-outs[prev+r]):0),p[v*3+1]*1.04,aC[v*4+2]*0.7,0);outs.push(0);}A=n;Z=n+R;}   // the side of a block, along the joint, is a face of its own
+        for(let r=0;r<R-1;r++){const u=A+r,v=Z+r;if(L.e>0)idx.push(u,v,u+1,u+1,v,v+1);else idx.push(u,u+1,v,u+1,v+1,v);}}
+      prev=b;was=L.w;}}
+  if(!idx.length)return null;
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setAttribute('aC',new THREE.Float32BufferAttribute(aC,4));g.setIndex(idx);g.computeVertexNormals();
+  {const n=g.attributes.normal.array;for(let i=0;i<n.length;i+=3)if(Math.abs(n[i])+Math.abs(n[i+1])+Math.abs(n[i+2])<0.1)n[i+1]=1;}
+  const m=new THREE.Mesh(g,cliffMat);m.receiveShadow=true;m.renderOrder=-2;return m;}   // drawn before the ground it hides
+for(const q of [-1,1,2]){const PA=cliffPath(q),n=Math.floor((PA.length-2)*2.5/5.4)-1;for(let i=0;i<n;i+=20){const e=Math.min(n,i+20),c=[i,(i+e)/2|0,e].map(k=>PA[clamp(Math.round(cliffJoint(k)/2.5),0,PA.length-1)]);
+  CLIFFS.push({i0:i,i1:e,q,far:CLIFF_FAR,ball:new THREE.Sphere(new THREE.Vector3(c[1].x,q===2?groundH(c[1].x,c[1].z)+10:c[1].y+13,c[1].z),Math.hypot(c[0].x-c[2].x,c[0].z-c[2].z)/2+(q===2?36:26))});}}
+const CLIFF_PLANTS={pine:[],shrub:[],sasa:[]};
+// the rock towers (바위 봉우리): on the ground that is too steep to get onto, granite blocks stand side by side, parted by upright joints, each
+// one stacked out of a few layers. Only to look at: their feet keep to the steep ground, so nobody walks into them
+const CRAG_FAR=150,CRAG_PAIRS=[],cragGrid=new Map(),cragSolid=new Uint8Array(VX*VZ);
+{const line=new Int32Array(VX*VZ);let n=0;cragSolid.fill(1);for(let i=0;i<line.length;i++)if(CRAG[i]<=0.6){cragSolid[i]=0;line[n++]=i;}
+  for(let k=0;k<n;k++){const c=line[k];for(const d of [1,-1,VX,-VX]){const j=c+d;if(j<0||j>=line.length||!cragSolid[j]||HF[j]-HF[c]>1.15*CELL||HF[j]>HF[c]&&slopeAt(X0+(j%VX)*CELL,Z0+((j/VX)|0)*CELL)>1.6)continue;cragSolid[j]=0;line[n++]=j;}}
+  // and every face too steep to stand on, even if there is a way round to the top of it
+  for(let i=VX;i<line.length-VX;i++)if(!cragSolid[i]&&CRAG[i]>1&&Math.hypot(HF[i+1]-HF[i-1],HF[i+VX]-HF[i-VX])>1.3*2*CELL)cragSolid[i]=1;}
+// may a block stand here? Well inside the steep ground, or where the face already rises over the head of whoever stands at its foot
+function cragRoom(x,z){const m=sampleGrid(cragSolid,x,z);if(m>=0.74)return true;if(m<0.16)return false;
+  const i=Math.floor((z-Z0)/CELL)*VX+Math.floor((x-X0)/CELL);let low=-1e9;for(const j of [i,i+1,i+VX,i+VX+1])if(!cragSolid[j])low=Math.max(low,HF[j]);return groundH(x,z)>low+2.1;}
+function cragBlocks(){
+  const tiles=new Set(),C=Math.cos(0.62),S=Math.sin(0.62),nodes=new Map(),out=[],T=24;
+  for(let i=0;i<cragSolid.length;i++)if(cragSolid[i]){const x=X0+(i%VX)*CELL,z=Z0+((i/VX)|0)*CELL;tiles.add(Math.floor((x*C+z*S)/T)*4096+Math.floor((z*C-x*S)/T));}
+  const node=(i,j)=>{const k=i*8192+j;let p=nodes.get(k);if(!p){const u=i*4.7+(hash2(i,j+301)-0.5)*1.7,v=j*3.8+(hash2(i+77,j+302)-0.5)*1.4;p=[u*C-v*S+(vnoise(u/48+31,v/48+7)-0.5)*15,u*S+v*C+(vnoise(u/48+3,v/48+57)-0.5)*15];nodes.set(k,p);}return p;};
+  const seen=new Set();for(const t of tiles){const a=Math.floor((t+2048)/4096),b=t-a*4096;
+    for(let i=Math.floor((a*T-9)/9.4);i<=((a+1)*T+9)/9.4;i++)for(let j=Math.floor((b*T-9)/3.8);j<=((b+1)*T+9)/3.8;j++){const k=i*8192+j;if(seen.has(k))continue;seen.add(k);
+      if(hash2(i,j+303)<0.34)out.push([i*2,j,2]);else out.push([i*2,j,1],[i*2+1,j,1]);}}
+  return out.map(([i,j,w])=>{const c4=[node(i,j),node(i+w,j),node(i+w,j+1),node(i,j+1)],h=k=>hash2(i*2+k*613,j*2+k*37+9);let x=(c4[0][0]+c4[1][0]+c4[2][0]+c4[3][0])/4,z=(c4[0][1]+c4[1][1]+c4[2][1]+c4[3][1])/4;if(!inMap(x,z))return null;
+    let moved=0;for(let t=0;!cragRoom(x,z);t++){if(t>2)return null;moved=1;const d=downhill(x,z,{});x-=d.x*0.8;z-=d.z*0.8;}   // too far out: step back into the face
+    const P=[];let sum=0;for(let k=0;k<4;k++){const A=c4[k],B=c4[(k+1)%4],l=Math.hypot(B[0]-A[0],B[1]-A[1]),f=0.22+0.4*h(k+20);for(const t of l>6?[f/l,0.5,1-f/l]:[f/l,1-f/l]){const px=lerp(A[0],B[0],t),pz=lerp(A[1],B[1],t);const room=q=>cragRoom(lerp(x,px,q),lerp(z,pz,q));let q=0.97;if(!room(q)){while(q>0.2&&!room(q))q-=0.11;if(q<=0.2)q=0.08;else for(let e=0.055;e>0.01;e/=2)if(room(q+e))q+=e;}sum+=q;P.push([lerp(x,px,q),lerp(z,pz,q)]);}}
+    if(sum<P.length*0.38)return null;
+    {let area=0,round=0;P.forEach((p,k)=>{const q=P[(k+1)%P.length];area+=p[0]*q[1]-p[1]*q[0];round+=Math.hypot(q[0]-p[0],q[1]-p[1]);});area/=2;if(area<2.6||area<round*round*0.036)return null;}   // no thin blades
+    const gc=groundH(x,z),g=P.map(p=>groundH(p[0],p[1])),mx=Math.max(gc,...g),mn=Math.min(gc,...g),up=sampleGrid(CRAG,x,z),top=gc+(mx-gc)*0.6+0.2+1.5*h(1)*h(1)+Math.min(3.2,up*0.13)*h(2);if(top-mn<1.5)return null;
+    const gx=(groundH(x+2,z)-groundH(x-2,z))/4,gz=(groundH(x,z+2)-groundH(x,z-2))/4,l=Math.max(1,Math.hypot(gx,gz)),k=0.12+0.34*h(3);
+    return {x,z,P,g,top,mn,moved,sx:gx/l*k+(h(4)-0.5)*0.4,sz:gz/l*k+(h(5)-0.5)*0.4,up,h};}).filter(Boolean).sort((a,b)=>a.moved-b.moved);}
+const inBlock=(o,x,z)=>{for(let i=0,n=o.P.length;i<n;i++){const A=o.P[i],B=o.P[(i+1)%n];if((B[0]-A[0])*(z-A[1])-(B[1]-A[1])*(x-A[0])<0)return false;}return true;};
+const cragsBy=(x,z)=>{const L=[];for(let a=-1;a<=1;a++)for(let c=-1;c<=1;c++)L.push(...(cragGrid.get((Math.floor(x/8)+a)*4096+Math.floor(z/8)+c)||[]));return L;};
+// how high the ground or the block next door stands against side k of a block: what is lower than that cannot be seen
+function cragCover(b){return b.P.map((q,k)=>{const l=Math.hypot(q[0]-b.x,q[1]-b.z)||1,x=q[0]+(q[0]-b.x)/l*0.7,z=q[1]+(q[1]-b.z)/l*0.7;let top=b.g[k];
+  for(const o of cragsBy(x,z))if(o!==b&&inBlock(o,x,z))top=Math.max(top,o.top+(x-o.x)*o.sx+(z-o.z)*o.sz-1);
+  return top;});}
+function cragBuild(blocks,rough){
+  const p=[],col=[],aC=[],idx=[];
+  for(const b of blocks){const n=b.P.length,h=b.h,G=b.G||(b.G=cragCover(b)),U=h(40)*14,W=h(41)*14,tone=1.3*(0.86+0.26*h(42)),deep=b.top-b.mn+3,moss=(y,k)=>clamp(k+0.7*(vnoise(b.x*0.06+9,b.z*0.06+y*0.03)-0.5)+0.3*(h(43)-0.5),0,1);
+    const len=[0];for(let k=0;k<n;k++){const A=b.P[k],B=b.P[(k+1)%n];len.push(len[k]+Math.hypot(B[0]-A[0],B[1]-A[1]));}
+    const add=(k,d,inset,shade,m,e)=>{const q=b.P[k%n],dx=q[0]-b.x,dz=q[1]-b.z,l=Math.hypot(dx,dz)||1,r=1-Math.min(0.6,(inset+0.34*(vnoise(q[0]*0.7+d*0.4,q[1]*0.7+d*0.55+b.top)-0.5))/l),x=b.x+dx*Math.min(1,r),z=b.z+dz*Math.min(1,r),y=b.top+(x-b.x)*b.sx+(z-b.z)*b.sz-d,low=smoothstep(-1.5,4.5,y-G[k%n]),s=shade*tone*lerp(0.68,1,low);
+      p.push(x,y,z);col.push(s,s,s*0.975);aC.push(len[k]+U,y*1.04+W,m,e);return y;};
+    if(rough&&b.top-Math.min(...G)<2)continue;
+    // the top, a little higher in the middle
+    const c=p.length/3;p.push(b.x,b.top+0.25+0.35*h(6),b.z);col.push(1.05*tone,1.05*tone,1.03*tone);aC.push(b.x+U,b.z+W,moss(b.top,0.22),0.25);
+    const in0=0.2+0.45*h(7);for(let k=0;k<=n;k++){add(k,0.02,in0+0.42,1.1,moss(b.top,0.18),0.2);const a=aC.length-4,v=p.length-3;aC[a]=p[v]+U;aC[a+1]=p[v+2]+W;}
+    for(let k=0;k<n;k++)idx.push(c,c+2+k,c+1+k);
+    let d=0.02,prev=-1,py=null;
+    const ring=(d,inset,shade,m,e)=>{const s=p.length/3,Y=[];for(let k=0;k<=n;k++)Y.push(add(k,d,inset,shade,m,e));
+      if(prev>=0)for(let k=0;k<n;k++){if(py[k]<G[k]-0.1&&py[k+1]<G[(k+1)%n]-0.1)continue;idx.push(prev+k,prev+k+1,s+k,prev+k+1,s+k+1,s+k);}prev=s;py=Y;};
+    if(rough){ring(0.02,in0+0.42,1.1,0,0);ring(0.4,in0,1.05,0,0);ring(deep,0.1,0.85,0.1,0);continue;}   // from far away
+    for(let j=0;j<7&&d<deep;j++){const H=(j?2.1:1.3)+2.7*h(10+j),i=clamp(in0-0.17*j+(j?(h(20+j)-0.5)*0.55:0),0.02,0.9);
+      ring(d,i+(j?0.12:0.42),j?0.74:1.1,moss(b.top-d,j?0.3:0.14),j?0.5:0.1);ring(d+0.16+0.2*h(30+j),i,1.08,moss(b.top-d,0.04),0);ring(d+H-0.06,i+0.03,0.84,moss(b.top-d,-0.04),0);d+=H;}}
+  if(!idx.length)return null;
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setAttribute('aC',new THREE.Float32BufferAttribute(aC,4));g.setIndex(idx);g.computeVertexNormals();
+  {const n=g.attributes.normal.array;for(let i=0;i<n.length;i+=3)if(Math.abs(n[i])+Math.abs(n[i+1])+Math.abs(n[i+2])<0.1)n[i+1]=1;}
+  const m=new THREE.Mesh(g,cliffMat);m.receiveShadow=true;m.renderOrder=-2;return m;}
+{const L=new Map(),key=b=>Math.floor(b.x/8)*4096+Math.floor(b.z/8);
+  for(const b of cragBlocks()){if(b.moved&&cragsBy(b.x,b.z).some(o=>inBlock(o,b.x,b.z)&&o.top>b.top-0.8))continue;   // it would be buried in the one behind
+    const k=key(b);if(!cragGrid.has(k))cragGrid.set(k,[]);cragGrid.get(k).push(b);}
+  for(const b of [...cragGrid.values()].flat()){const k=Math.floor(b.x/70)+','+Math.floor(b.z/70);if(!L.has(k))L.set(k,[]);L.get(k).push(b);
+    const u=b.h(50);if(u<0.1&&b.top-b.mn>4){const pine=u<0.05,v=b.h(51),r=b.h(52),s=pine?0.16+0.2*v*v:0.4+0.4*v,l=0.85+0.3*r;
+      CLIFF_PLANTS[pine?'pine':r<0.6?'shrub':'sasa'].push({k:'pine'+(r*3|0),x:b.x,y:b.top+0.18,z:b.z,rot:v*40,s:s*(pine?1.25:1),sy:s,q:new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(-b.sx*0.5,1,-b.sz*0.5).normalize()),c:[l,l,l*0.95]});}}
+  for(const blocks of L.values()){const ball=new THREE.Box3().setFromPoints(blocks.flatMap(b=>[new THREE.Vector3(b.x,b.top,b.z),new THREE.Vector3(b.x,b.mn,b.z)])).getBoundingSphere(new THREE.Sphere());ball.radius+=6;const pair=[];CRAG_PAIRS.push(pair);CLIFFS.push({blocks,far:CRAG_FAR,ball,pair},{blocks,far:2200,ball,pair,rough:1});}}
+function pickCrags(){for(const [a,b] of CRAG_PAIRS)if(b){const near=a.userData.rough?b:a;if(near.visible)(near===a?b:a).visible=false;}}   // near ones in detail, the rest plain
+function growCliffs(){   // one stretch a frame, the nearest first
+  let best=-1,bd=1e9;for(let i=0;i<CLIFFS.length;i++){const d=camera.position.distanceTo(CLIFFS[i].ball.center)-CLIFFS[i].ball.radius;if(d<bd&&d<CLIFFS[i].far+40){bd=d;best=i;}}
+  if(best<0)return;const c=CLIFFS.splice(best,1)[0],m=c.blocks?cragBuild(c.blocks,c.rough):cliffBuild(c.i0,c.i1,c.q);if(m){m.userData={ball:c.ball,far:c.far,cliff:1};if(c.pair){c.pair.push(m);m.userData.pair=c.pair;m.userData.rough=c.rough;}farChunks.push(m);scene.add(m);}}
+// what has taken root on the ledges: small crooked pines, bushes and grass
+for(const q of [-1,1,2])for(let i=1,n=Math.floor((cliffPath(q).length-2)*2.5/5.4)-2;i<n;i++){const o=cliffO(q),u=hash2(i+o,701),j=1+(hash2(i+o,702)*4|0);if(u>0.62)continue;
+  const s=lerp(cliffJoint(i),cliffJoint(i+1),0.3+0.4*hash2(i+o,703)),L=cliffLine(s,q);if(L.w<0.9||L.tame<0.9)continue;const B=cliffBlock(cliffRoot(i,q),q,L),run=B.out[j]-B.foot[j-1];if(run<0.35)continue;
+  const v=hash2(i+o,704),r=hash2(i+o,705),pine=u<0.13,[x,z]=L.at(L.D(B.Y[j])-lerp(B.foot[j-1],B.out[j],pine?0.55:0.4)),s1=pine?0.17+0.17*v*v:0.4+0.4*v,l=0.85+0.3*r,hx=L.tz*L.e,hz=-L.tx*L.e;
+  CLIFF_PLANTS[pine?'pine':r<0.55?'shrub':'sasa'].push({k:'pine'+(r*3|0),x,y:B.Y[j]+(pine?-0.05:0.05),z,rot:v*40,s:s1*(pine?1.25:1),sy:s1,q:new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),new THREE.Vector3(hx*0.32*r,1,hz*0.32*r).normalize()),c:[l,l,l*0.95]});}
+onForest(F=>{for(const k of ['shrub','sasa'])for(const p of F.parts(k+'0'))for(const [L,ball] of chunksOf(CLIFF_PLANTS[k]))chunkMesh(p.geo,p.mat,L,ball,plantPose,false,190);});
+// stones along the river and in it, the stepping stones of the ford, and the white water trailing off behind them. No solids: they
+// lie at the foot of the walls or only just break the surface
+{
+  const {V,rnd,rr,D,mossy,lump}=shapeKit(LAYOUT_SEED^0x51f3),geo=[0,1,2,3].map(k=>{const d=D(),m=[0,0.35,0.7,0.15][k];
+    lump(d,V(0,0,0),1,1,1,0,y=>{const e=lerp(0.45,0.92,smoothstep(-0.35,0.3,y));return mossy([e,e*0.98,e*0.92],m*smoothstep(0.25,0.8,y));},0.85,11,7);
+    for(let q=0;q<9;q++){const n=V(rr(-1,1),rr(-0.5,1),rr(-1,1)).normalize(),o=rr(0.5,0.78);for(let i=0;i<d.p.length;i+=3){const t=d.p[i]*n.x+d.p[i+1]*n.y+d.p[i+2]*n.z-o;if(t>0){d.p[i]-=n.x*t;d.p[i+1]-=n.y*t;d.p[i+2]-=n.z*t;}}}   // broken faces, their edges worn round
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(d.p,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(d.u,2));g.setAttribute('color',new THREE.Float32BufferAttribute(d.c,3));g.setIndex(d.i);g.computeVertexNormals();return g;});
+  const list=[[],[],[],[]],wakes=[],add=(p,u,sx,sy,sz,y,k)=>{const x=p.x-p.tz*u,z=p.z+p.tx*u;list[k??(rnd()*4|0)].push({x,y,z,sx,sy,sz,r:rnd()*6.28,v:rr(0.55,0.9)});
+    if(p.fall>0.12&&Math.abs(u)<3.7&&p.y-groundH(x,z)>0.2&&y+sy>p.y+0.02)wakes.push({x,y:p.y+0.025,z,s:(sx+sz)/2,r:Math.atan2(-p.tz*p.dir,p.tx*p.dir),f:p.fall});};
+  for(const p of RIVER){if(Math.hypot(p.x,p.z)>MAP_R-4)continue;const ford=Math.hypot(p.x-FORD.x,p.z-FORD.z)<9,pool=p.s<7;
+    for(const side of [-1,1])if(rnd()<(ford?0.2:0.6)){const s=rr(0.3,0.75)*(1+0.3*p.fall);let u=rr(4.4,5.6),g=0;for(;u>3;u-=0.3){g=groundH(p.x-p.tz*u*side,p.z+p.tx*u*side);if(g<p.y+0.08)break;}   // at the water's edge, not up on the wall
+      add(p,u*side,s*rr(0.95,1.4),s*rr(0.6,0.85),s*rr(0.85,1.2),Math.max(g,p.y-0.45)-s*0.14);}
+    if(!ford&&!pool&&rnd()<0.2+0.45*p.fall){const s=rr(0.22,0.5)*(1+0.6*p.fall),sy=s*rr(0.55,0.8);add(p,rr(-3.4,3.4),s*rr(0.9,1.4),sy,s*rr(0.8,1.2),p.y-sy+rr(-0.05,0.16)*(1+p.fall));}}
+  {const y=canyonFloor(FORD.a)+0.45;for(let k=-4;k<=4;k++){const [x,z]=toWorld(FORD,(hash2(k,7)-0.5)*1.2,k*1.15);list[k&3].push({x,y:y-0.05,z,sx:rr(0.56,0.68),sy:0.36,sz:rr(0.5,0.6),r:rnd()*6.28,v:rr(0.7,0.95)});}}
+  const mat=forestMat('rock','');
+  list.forEach((L,k)=>{for(const [l,ball] of chunksOf(L))chunkMesh(geo[k],mat,l,ball,(o,d,c)=>{d.position.set(o.x,o.y,o.z);d.rotation.set(0,o.r,0);d.scale.set(o.sx,o.sy,o.sz);c.setRGB(o.v,o.v*0.98,o.v*0.94);},true,240).userData.river=2;});
+  // the foam round a stone and its two tails, only where the water runs fast
+  const cv=document.createElement('canvas');cv.width=128;cv.height=64;const g=cv.getContext('2d');g.lineCap='round';
+  for(let i=0;i<46;i++){const s=i&1?1:-1,a=rnd(),y=32+s*(13+a*7+rr(-3,3)),x=30+a*8;g.strokeStyle='rgba(255,255,255,'+(0.05+0.11*rnd()).toFixed(2)+')';g.lineWidth=rr(1,3.4);g.beginPath();g.moveTo(16+rr(-2,3),32+s*rr(2,9));g.quadraticCurveTo(x-6,y,x+14,y);g.lineTo(x+rr(24,80),32+s*rr(4,24));g.stroke();}
+  g.globalCompositeOperation='destination-in';const fd=g.createLinearGradient(0,0,128,0);fd.addColorStop(0,'#fff');fd.addColorStop(0.4,'#fff');fd.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=fd;g.fillRect(0,0,128,64);
+  const wg=new THREE.PlaneGeometry(4,2);wg.rotateX(-Math.PI/2);wg.translate(0.95,0,0);
+  const wm=lam(0xdfe6e8,{map:new THREE.CanvasTexture(cv),transparent:true,depthWrite:false,opacity:0.42});
+  for(const [l,ball] of chunksOf(wakes))chunkMesh(wg,wm,l,ball,(o,d,c)=>{d.position.set(o.x,o.y,o.z);d.rotation.set(0,o.r,0);d.scale.set(o.s*(1+o.f),1,o.s*1.15);c.setScalar(1);},false,170).userData.river=3;
+}
 function loadForest(kinds,done){
   if(!THREE.GLTFLoader)return;
   new THREE.GLTFLoader().load('models/forest.glb',g=>{
@@ -584,22 +889,50 @@ function loadForest(kinds,done){
             if(LEAFY[p.part])g2.setDrawRange(0,Math.ceil(g2.index.count/6*(game==='title'?1:lerp(1,0.4,smoothstep(40,320,d))))*6);};}}
       nearSets.push({list,ms:nearMeshes(near,260)});}
     const under=['fern0','fern1','sasa0','shrub0'].map(k=>({k,ms:nearMeshes(parts(k,'plant'),700,false)}));
-    under.push({k:'silver',ms:nearMeshes([{geo:silverGrass(),mat:lodShader(lam(0xffffff,{vertexColors:true,side:THREE.DoubleSide}),'plant')}],1400,false)});
+    under.push({k:'silver',ms:silverMeshes('plant',1400)});
     for(const k of ['stone0','log0'])under.push({k,ms:nearMeshes(parts(k,'plant'),700,false)});
     FOREST={parts:k=>parts(k,''),under};nearX=1e9;forestQ.splice(0).forEach(f=>f(FOREST));done();
   },undefined,e=>console.warn('forest.glb',e));
 }
-// a tuft of silver grass (억새): arching blades and drooping, feathery plumes
-function silverGrass(){
-  const pos=[],col=[],h=(i,j)=>hash2(i*7+3,j*13+5),base=new THREE.Color(0x5e5a36),tip=new THREE.Color(0xa89a68),fluff=new THREE.Color(0xb9ae96);
-  const tri=(...v)=>{for(const [x,y,z,c] of v){pos.push(x,y,z);col.push(c.r,c.g,c.b);}};
-  for(let i=0;i<14;i++){const a=i*2.4,len=0.75+0.55*h(i,1),out=0.25+0.4*h(i,2),w=0.014,cx=Math.cos(a),cz=Math.sin(a),r=0.1*h(i,3),mid=base.clone().lerp(tip,0.6);
-    const P=u=>[cx*(r+out*u*u),len*(u-0.28*u*u*u*(out+0.3)),cz*(r+out*u*u)],S=(p,s,c)=>[p[0]-cz*w*s,p[1],p[2]+cx*w*s,c],p0=P(0),p1=P(0.55),p2=P(1);
-    tri(S(p0,-1,base),S(p0,1,base),S(p1,0.8,mid));tri(S(p0,-1,base),S(p1,0.8,mid),S(p1,-0.8,mid));tri(S(p1,-0.8,mid),S(p1,0.8,mid),S(p2,0,tip));}
-  for(let i=0;i<5;i++){const a=i*1.35+0.5,H1=1.2+0.45*h(i,6),l=0.16+0.12*h(i,7),cx=Math.cos(a),cz=Math.sin(a),at=u=>[cx*l*u*u,H1*u,cz*l*u*u],b=at(0),e=at(1);
-    tri([b[0]-0.006,b[1],b[2],base],[b[0]+0.006,b[1],b[2],base],[...e,tip]);
-    for(let k=0;k<18;k++){const u=0.78+0.22*k/17,p=at(u),g=a+(h(i*19+k,8)-0.5)*2.8,L=0.24-0.08*k/17,x=Math.cos(g),z=Math.sin(g);tri([p[0]-z*0.005,p[1],p[2]+x*0.005,fluff],[p[0]+z*0.005,p[1]+0.008,p[2]-x*0.005,fluff],[p[0]+x*L*0.5,p[1]+L*0.62,p[2]+z*L*0.5,fluff]);}}
-  const g=new THREE.BufferGeometry(),n=pos.map((_,i)=>i%3===1?1:0);g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(n,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));return g;}
+// a tuft of silver grass (억새): fans of narrow leaves, a few long ones arching over them, and stems with drooping silky plumes.
+// The pictures are in silvergrass.png: two fans, two plumes, one leaf with its pale midrib, and a whole tuft for seeing from afar.
+// Each card is cut close round what is drawn on it (left and right edge at a few heights), as empty picture costs time too
+const SILVER_R=13,SILVER_CUT={
+  fan:[[0.503,0.501,0.997,0.997,[0,0.33,0.6,0.78,1],[[0.388,0.615],[0.036,0.735],[0.036,0.921],[0.268,0.921],[0.434,0.521]]],[0.003,0.501,0.497,0.997,[0,0.4,0.62,0.78,1],[[0.367,0.619],[0.026,0.765],[0.026,0.915],[0.328,0.915],[0.482,0.659]]]],
+  plume:[[0.004,0.001,0.21,0.425,[0,0.42,1],[[0.292,0.948],[0,1],[0.232,0.918]],0.0765],[0.222,0.001,0.398,0.41,[0,0.4,1],[[0.262,0.408],[0.142,1],[0.172,0.948]],0.2835]],
+  tuft:[0.501,0.001,0.999,0.499,[0,0.17,0.36,0.48,0.66,1],[[0.418,0.584],[0.108,0.916],[0.108,0.916],[0.352,0.706],[0.173,0.819],[0.173,0.819]]]};
+function silverGrass(far){
+  const pos=[],uv=[],col=[],nor=[],h=(i,j)=>hash2(i*7+3,j*13+5);
+  const quad=(...q)=>{for(const k of [0,1,2,0,2,3]){const [p,u,v,c]=q[k],l=Math.hypot(p[0],0.55,p[2]);pos.push(...p);uv.push(u,v);col.push(c,c,c);nor.push(p[0]/l,0.55/l,p[2]/l);}};
+  // a card along the points at(t), width wide along S, showing a cut-out from above; a leaf is a strip getting narrower
+  const card=([u0,v0,u1,v1,ts,cut],at,S,width,shade)=>{const e=(k,s)=>{const p=at(ts[k]),f=cut[k][s],q=(f-0.5)*width;return [[p[0]+S[0]*q,p[1]+S[1]*q,p[2]+S[2]*q],lerp(u0,u1,f),lerp(v0,v1,ts[k]),shade(p[1])];};
+    for(let k=0;k+1<ts.length;k++)quad(e(k,0),e(k,1),e(k+1,1),e(k+1,0));};
+  const strip=(P,S,w,[u0,v0,u1,v1],shade)=>{const n=P.length-1,e=(k,s)=>{const p=P[k],q=w(k/n)*s;return [[p[0]+S[0]*q,p[1]+S[1]*q,p[2]+S[2]*q],s<0?u0:u1,lerp(v0,v1,k/n),shade(p[1])];};
+    for(let k=0;k<n;k++)quad(e(k,-1),e(k,1),e(k+1,1),e(k+1,-1));};
+  const low=y=>lerp(0.62,1,smoothstep(0,0.45,y));
+  if(far)for(let i=0;i<2;i++){const a=i*Math.PI/2+0.2;card(SILVER_CUT.tuft,t=>[0,1.62*t-0.02,0],[Math.cos(a),0,Math.sin(a)],1.62,()=>1);}
+  else{
+    for(let i=0;i<7;i++){const a=i*2.4,cx=Math.cos(a),cz=Math.sin(a),len=0.8+0.34*h(i,1),out=0.1+0.42*h(i,2),t=(h(i,3)-0.5)*0.5;
+      card(SILVER_CUT.fan[i&1],u=>{const r=0.03+out*Math.pow(u,1.8);return [cx*r,len*(u-0.22*out*u*u)-0.02,cz*r];},[-cz*Math.cos(t)+cx*Math.sin(t),0,cx*Math.cos(t)+cz*Math.sin(t)],len,low);}
+    for(let i=0;i<7;i++){const a=i*2.4+1.1,cx=Math.cos(a),cz=Math.sin(a),len=0.95+0.4*h(i,4),out=0.34+0.4*h(i,5),P=[0,1,2,3,4].map(k=>{const u=k/4,r=0.05+out*Math.pow(u,1.6);return [cx*r,len*(u-0.52*out*u*u*u)-0.02,cz*r];});
+      strip(P,[-cz,0.25*(h(i,9)-0.5),cx],u=>0.0075*(0.75+0.25*Math.min(1,u*4))*(1-0.94*smoothstep(0.45,1,u)),[0.449,0.002,0.4885,0.498],low);}
+    for(let i=0;i<5;i++){const a=i*1.35+0.5,cx=Math.cos(a),cz=Math.sin(a),H=1.02+0.42*h(i,6),l=0.1+0.17*h(i,7),at=u=>[cx*l*u*u,H*u,cz*l*u*u],e=at(1),L=0.36+0.08*h(i,8),T=[cx*2*l,H,cz*2*l],tl=Math.hypot(...T);
+      strip([at(0),at(0.5),e],[-cz*0.8+cx*0.6,0,cx*0.8+cz*0.6],u=>0.0034-0.0012*u,[0.452,0.2,0.485,0.4],low);
+      const g=a+(h(i,10)-0.5)*1.2,C=SILVER_CUT.plume[i&1];for(const b of [g,g+1.25]){const X=Math.cos(b),Z=Math.sin(b),W=L/C[3]*(C[2]-C[0]),off=(C[6]-(C[0]+C[2])/2)/(C[2]-C[0])*W;   // hung on the stem where the picture has its own
+        card(C,u=>[e[0]+T[0]/tl*L*u-X*off+X*0.05*u*u,e[1]+T[1]/tl*L*u-0.05*u*u,e[2]+T[2]/tl*L*u-Z*off+Z*0.05*u*u],[X,-0.06,Z],W,()=>1);}}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(nor,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(uv,2));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));return g;}
+let silverTex=null;const uWind={value:new THREE.Vector2()};
+function silverMat(mode){ // it stirs in the air all the time, bends over when a gust comes, and makes way for whoever walks through it
+  if(!silverTex){silverTex=new THREE.TextureLoader().load('models/silvergrass.png',undefined,undefined,e=>console.warn('silvergrass',e));silverTex.anisotropy=Math.min(4,renderer.capabilities.getMaxAnisotropy());}
+  const m=lodShader(lam(0xffffff,{map:silverTex,vertexColors:true,side:THREE.DoubleSide,alphaTest:mode==='far'?0.3:0.4}),mode,true),lod=m.onBeforeCompile;
+  m.onBeforeCompile=s=>{lod(s);s.fragmentShader=s.fragmentShader.replace('vUv,-1.6','vUv,-0.7');s.uniforms.uT=uFlow;s.uniforms.uWind=uWind;s.uniforms.uEye=uEye;s.vertexShader='uniform float uT;uniform vec2 uWind;uniform vec3 uEye;\n'+s.vertexShader.replace('#include <project_vertex>',`vec4 mvPosition=instanceMatrix*vec4(transformed,1.);
+    {vec2 g=instanceMatrix[3].xz,d=g-uEye.xz;float h=max(0.,mvPosition.y-instanceMatrix[3].y),l=length(d),k=1.-smoothstep(.4,1.4,l),a=sin(uT*1.6965+g.x*.35+g.y*.22)+.5*sin(uT*3.8327+g.x*1.3-g.y*.9);
+      mvPosition.xz+=h*h*(vec2(.017,.011)*a+uWind*(.085+.022*a))+d/max(l,.05)*h*.8*k;mvPosition.y-=h*.5*k;}
+    mvPosition=modelViewMatrix*mvPosition;gl_Position=projectionMatrix*mvPosition;`);};   // whole turns in the 100 s of uFlow
+  m.customProgramCacheKey=()=>'silver'+mode;return m;}
+// the full tuft close by, two crossed cards of it farther out
+function silverMeshes(mode,cap){return [silverGrass(),silverGrass(true)].map(geo=>nearMeshes([{geo,mat:silverMat(mode)}],cap,false)[0]);}
+function fillSilver(ms,L){const a=[],b=[];for(const t of L)(Math.hypot(t.x-nearX,t.z-nearZ)<SILVER_R?a:b).push(t);fillNear([ms[0]],a);fillNear([ms[1]],b);}
 function plantPose(t,d,c){d.position.set(t.x,t.y,t.z);d.rotation.set(0,t.rot,0);if(t.q)d.quaternion.premultiply(t.q);d.scale.set(t.s,t.sy,t.s);c.setRGB(t.c[0],t.c[1],t.c[2]);}
 function nearMeshes(ps,cap,shadow){return ps.map(p=>{const m=new THREE.InstancedMesh(p.geo,p.mat,cap);m.setColorAt(0,_white);m.count=0;m.frustumCulled=false;m.castShadow=shadow!==false&&p.part!=='moss';m.receiveShadow=true;if(LEAFY[p.part]&&m.castShadow)m.customDepthMaterial=leafDepth(p.mat);scene.add(m);return m;});}
 function fillNear(ms,L){const c=new THREE.Color();for(const m of ms){m.count=Math.min(L.length,m.instanceMatrix.count);for(let i=0;i<m.count;i++){plantPose(L[i],dummy,c);dummy.updateMatrix();m.setMatrixAt(i,dummy.matrix);m.setColorAt(i,c);}m.instanceMatrix.needsUpdate=true;m.instanceColor.needsUpdate=true;}}
@@ -618,15 +951,16 @@ function underAt(ix,iz){const key=ix*100003+iz;let t=ucache.get(key);if(t!==unde
     t={k:twig?6:5,x,y:groundH(x,z)+(twig?0.03:-0.25*s),z,rot:u*40,q:new THREE.Quaternion().setFromUnitVectors(_yUp,groundN(x,z,_n)),s,sy:twig?s*0.8:s*0.8,c:b>0.5&&b<1.5?[0.7*l,0.8*l,0.6*l]:[0.8*l,0.77*l,0.71*l]};}
   if(ucache.size>30000)ucache.clear();ucache.set(key,t);return t;}
 function updateForest(){
-  uEye.value.set(P.x,P.y,P.z);
+  uEye.value.set(P.x,P.y,P.z);growCliffs();
   for(const m of farChunks)m.visible=camera.position.distanceTo(m.userData.ball.center)-m.userData.ball.radius<(game==='title'&&m.isMesh?1e9:Math.min(scene.fog.far,m.userData.far));   // too small to see beyond that, or behind the haze
+  pickCrags();
   if(!FOREST||Math.hypot(P.x-nearX,P.z-nearZ)<3)return;
   nearX=P.x;nearZ=P.z;uLod.value.set(nearX,nearZ,NEAR_R);
-  for(const S of nearSets){const L=[];for(const t of S.list){const dx=t.x-nearX,dz=t.z-nearZ;if(dx*dx+dz*dz<NEAR_R*NEAR_R)L.push(t);}fillNear(S.ms,L);}
+  for(const S of nearSets){const L=[];for(const t of S.list){const dx=t.x-nearX,dz=t.z-nearZ;if(dx*dx+dz*dz<NEAR_R*NEAR_R)L.push(t);}(S.fill||fillNear)(S.ms,L);}
   const sn=EV.cur&&EV.cur.kind==='snake'?EV.cur:null;   // no plants over the snake: you have to be able to see it
   const B2=[[],[],[],[],[],[],[]],R2=NEAR_R*0.9,n=Math.ceil(R2/UCELL),cx=Math.floor(nearX/UCELL),cz=Math.floor(nearZ/UCELL);
   for(let i=-n;i<=n;i++)for(let j=-n;j<=n;j++){if(i*i+j*j>n*n)continue;const t=underAt(cx+i,cz+j);if(t&&!(sn&&Math.hypot(t.x-sn.cx,t.z-sn.cz)<2.1))B2[t.k].push(t);}
-  FOREST.under.forEach((U,k)=>fillNear(U.ms,B2[k]));
+  FOREST.under.forEach((U,k)=>(U.k==='silver'?fillSilver:fillNear)(U.ms,B2[k]));
 }
 
 {
@@ -713,8 +1047,10 @@ function updateForest(){
       instMesh(ring,mat,tied,(t,d,c)=>{at(t,d,0);c.setHex(0xffffff);},false);
       for(const k of [1,2])instMesh(tail,mat,tied,(t,d,c)=>{at(t,d,k);c.setHex(0xffffff);},false);});
   }
+  for(const t of CLIFF_PLANTS.pine)put(t.k,t);
   loadForest(kinds,()=>simple.forEach(m=>{scene.remove(m);m.dispose();}));
-  instMesh(silverGrass(),lodShader(lam(0xffffff,{vertexColors:true,side:THREE.DoubleSide}),''),grass,plantPose,false);   // scattered ones, seen from afar; the dense growth around you is in underAt
+  instMesh(silverGrass(true),silverMat('far'),grass,plantPose,false).receiveShadow=false;   // scattered ones, seen from afar; the dense growth around you is in underAt
+  nearSets.push({list:grass,fill:fillSilver,ms:silverMeshes('',900)});
 }
 
 { // far ranges around the map
@@ -807,7 +1143,84 @@ function makeSign(l1,l2,x,z,faceYaw){
 }
 for(const [x,z] of START_SLOTS){const l=Math.hypot(x,z);makeSign('소리봉 정상 '+(l/1000).toFixed(1)+'km','길 없음 · 어디로든 오르세요',x*(1-5/l)+z/l*2.5,z*(1-5/l)-x/l*2.5,Math.atan2(x,z));}
 for(const p of PATCHES){const x=p.x-p.ux*(p.R+2)+p.uz*3,z=p.z-p.uz*(p.R+2)-p.ux*3;makeSign(ZONES[p.type].name,ZONES[p.type].desc,x,z,Math.atan2(-p.ux,-p.uz));}
-for(const br of BRIDGES){makeSign(br.K.name,br.K.desc,...toWorld(br,br.K.half+1.6,br.v0-3),br.rot+Math.PI);makeSign(br.K.name,br.K.desc,...toWorld(br,-br.K.half-1.6,br.v1+3),br.rot);}
+for(const br of BRIDGES){makeSign(br.K.name,br.K.desc,...toWorld(br,br.K.half+1.6,br.v0-3),br.rot+Math.PI);makeSign(br.K.name,br.K.desc,...toWorld(br,-br.K.half-1.6,br.v1+3),br.rot);
+  if(br.plate)gridAdd(blockG,...br.plate,{x:br.plate[0],z:br.plate[1],r:1.05,h:1.7});}
+// the waterfall (폭포): the creek slides over the lip and comes down in five steps, thrown clear of the rock at every edge below the first.
+// In the frame of CASCADE: x across the fall, y up, z back towards the summit. Only the rock is added, the ground is as it was
+const fallMat=new THREE.MeshLambertMaterial({color:0xffffff,transparent:true,depthWrite:false});
+fallMat.onBeforeCompile=s=>{s.uniforms.uR={value:rippleTex};s.uniforms.uT=uFlow;   // aW: across, seconds since the top, how white, how thick
+  s.vertexShader='attribute vec4 aW;varying vec4 vW;\n'+s.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvW=aW;');
+  s.fragmentShader='uniform sampler2D uR;uniform float uT;varying vec4 vW;\n'+s.fragmentShader.replace('#include <color_fragment>',`
+    vec4 a=texture2D(uR,vec2(vW.x*.25,(vW.y-uT)*.25),-.6),b=texture2D(uR,vec2(vW.x*.5+.37,(vW.y-uT)*.4+.2),-.6);   // the picture falls with the water, so it is drawn out as the water speeds up
+    float st=clamp((a.a*.55+b.a*.45-.555)*4.6+.5,0.,1.),body=smoothstep(.16,.74,vW.w*1.45+(st-.5)*1.5)*smoothstep(0.,.22,vW.w),white=clamp(vW.z*(.32+1.2*(st-.2)),0.,1.);
+    diffuseColor=vec4(mix(vec3(.25,.31,.31),vec3(.75,.765,.755),white),body*mix(.40,.94,white));`);};
+function driftSpray(t){for(const m of WF.mist){const u=m.userData,p=(t/u.T+u.ph)%1;m.position.set(u.x+u.dx*p,u.y+u.up*p,u.z-u.dz*p);m.scale.setScalar(u.s*(0.5+0.9*p));m.material.opacity=u.o*Math.sin(Math.PI*Math.sqrt(p));}}
+{
+  const {V,rnd,rr,D,mossy,lump,put}=shapeKit(LAYOUT_SEED^0x7a11),own=new THREE.Group(),Y=canyonFloor(CASCADE.a)+0.45,gh=(x,z)=>groundH(...toWorld(CASCADE,x,z));
+  own.position.set(CASCADE.x,0,CASCADE.z);own.rotation.y=CASCADE.rot;scene.add(own);
+  [WF.x,WF.z]=toWorld(CASCADE,0,CAN.floorHW-0.8);WF.yBot=Y;
+  // the steps, from the top: height y, drop d to the next, middle c, edge e, half width w of the water
+  const cr=creekU(lipV+0.2),yTop=gh(cr,lipV+0.2)+0.12,H=yTop-Y,wall=y=>6+(y-Y-2.1)/2.4,S=[];
+  {let y=yTop,c=cr,s=rnd()<0.5?-1:1;const cut=[0.13,0.2,0.1,0.28].map(f=>f*rr(0.92,1.08)*H);
+    for(let k=0;k<5;k++){const d=k<4?cut[k]:y-Y;S.push({y,d,c,e:Math.max(5,wall(y)-d/2.4-0.55),w:[0.95,1.1,1.2,1.35,1.6][k]});y-=d;s=-s;c=clamp(c+s*rr(0.5,1.0),-1.1,1.1);}}
+  S[0].e=lipV+0.2;const foot=wall(S[1].y)-0.45;   // no shelf at the top that looks as if you could stand on it: the first step keeps to the slope that is there
+  const edge=(k,x)=>S[k].e+(vnoise(x*0.6+k*17+30,k*3.1)-0.5)*0.9,ledge=(k,x)=>k<1?gh(x,edge(0,x))+0.12:S[k].y+0.6*smoothstep(S[k].w+0.2,S[k].w+1.6,Math.abs(x-S[k].c))+(vnoise(x*1.3+k*5+30,k*1.7)-0.5)*0.12;
+  // the rock: one skin, stepped where the water runs and, on both sides of it, broken blocks that go down with the wall and sink into it
+  const block=(x,y)=>{const q=y*0.72+(vnoise(x*0.45+30,y*0.3)-0.5)*0.9,j=Math.floor(q),p=x*0.52+hash2(j,5)*7+(vnoise(y*0.6+20,x*0.3+30)-0.5)*0.5,i=Math.floor(p);return hash2(i+50,j+90)*0.75+0.25*hash2(Math.floor(p*2.3)+9,Math.floor(q*2.1)+7);};
+  const rock=D(),RM=[],NX=46,put3=(d,x,y,z,u,v,c,m)=>{RM.push(m);d.p.push(x,y,z);d.u.push(u,v);d.c.push(c[0],c[1],c[2]);};let rows=0;
+  for(let i=0;i<=NX;i++){const x=(i/NX*2-1)*9,G=[];for(let z=3.5;z<23;z+=0.15)G.push(gh(x,z));
+    const inside=y=>{let j=0;while(j<G.length-1&&G[j]<y)j++;return 3.5+j*0.15+0.75;};let back=lipV+3.4,n=0;
+    const add=(k,y,z,f,shade=f)=>{const a=Math.abs(x-lerp(S[k].c,S[Math.min(4,k+1)].c,Math.max(0,f))),out=1-smoothstep(2.8,8.4,a+(vnoise(y*0.21+50,x>0?3:9)-0.5)*3+(vnoise(y*0.55+20,x>0?5:11)-0.5)*0.7),Z=lerp(inside(y),z,out);n++;
+      const wet=1-smoothstep(S[k].w+0.1,S[k].w+1.9,a+(vnoise(x*1.1+9,y*0.8)-0.5)*1.4),flat=f<0,m=smoothstep(0.42,0.72,vnoise(x*0.8+40,y*0.9+z*0.5))*(flat?0.75:0.6)*smoothstep(0.5,1.3,a/S[k].w);
+      const e=lerp(0.57,0.30,wet)*(0.8+0.36*vnoise(x*1.9+70,y*1.7+z))*(flat?1.05:lerp(1,0.72,smoothstep(0.55,1,shade)));put3(rock,x,y,Z,x+clamp(x/2.5,-1,1)*Z*0.6+19,y*1.04+Z*0.5,[e*1.75,e*1.74,e*1.71],m);return z;};
+    for(let k=0;k<5;k++){const e=edge(k,x),nl=k?5:9,nf=Math.max(5,Math.round(S[k].d/0.42)),yL=ledge(k,x),y1=k<4?ledge(k+1,x):Y-0.9;let z=back;
+      const far=k<4?S[k+1].e:S[4].e+0.1,flank=y=>smoothstep(S[k].w+0.35,S[k].w+1.9,Math.abs(x-lerp(S[k].c,S[Math.min(4,k+1)].c,clamp((yL-y)/S[k].d,0,1))));
+      for(let r=0;r<nl;r++){const t=r/(nl-1);z=lerp(back,e,t);let y=yL+(1-t)*0.12-(t===1?0.05:0);if(!k){add(0,gh(x,z)+lerp(-0.35,0.12,smoothstep(0,0.4,t)),z,-1);continue;}const s=flank(y);add(k,y+s*(block(x,z*1.3)-0.3)*0.5,z-s*(block(x,y)-0.4)*0.9*t,-1);}
+      for(let r=1;r<nf;r++){const f=r/nf,y=lerp(yL,y1,f),b=block(x,y),s=flank(y),cut=(b*0.42+vnoise(x*2.7+30,y*2.1)*0.12)*smoothstep(0,0.7,(yL-y)/0.9);z=lerp((k?e:lerp(e,foot,f))+cut,lerp(e,Math.min(e,far),f)-(b-0.4)*(k?1:smoothstep(0,0.5,f)),s);if(k===4)z-=0.7*smoothstep(0.45,0.85,f);add(k,y,z,f,f*(1-s));}
+      back=z;if(k===4)add(4,Y-0.9,z,1);}
+    rows=n;}
+  for(let i=1;i<=NX;i++)for(let j=1;j<rows;j++){const a=(i-1)*rows+j-1,b=i*rows+j-1;rock.i.push(a,b,a+1,a+1,b,b+1);}
+  // blocks that broke off and came to rest: at the sides of the ledges, in the pool, and where the water strikes
+  const stone=(x,y,z,s,wet)=>{const b=rock.p.length,m=rnd();lump(rock,V(0,0,0),s*rr(0.95,1.35),s*rr(0.7,0.95),s*rr(0.85,1.15),rnd()*6,q=>{const e=lerp(0.60,0.32,wet)*lerp(0.72,1,smoothstep(-0.4,0.3,q));return mossy([e*1.75,e*1.74,e*1.7],(1-wet*0.7)*m*smoothstep(0.1,0.8,q));},0.8,11,7);
+    for(let q=0;q<8;q++){const n=V(rr(-1,1),rr(-0.5,1),rr(-1,1)).normalize(),o=s*rr(0.5,0.8);for(let i=b;i<rock.p.length;i+=3){const t=rock.p[i]*n.x+rock.p[i+1]*n.y+rock.p[i+2]*n.z-o;if(t>0){rock.p[i]-=n.x*t;rock.p[i+1]-=n.y*t;rock.p[i+2]-=n.z*t;}}}
+    for(let i=b;i<rock.p.length;i+=3){rock.p[i]+=x;rock.p[i+1]+=y;rock.p[i+2]+=z;}};
+  for(let k=1;k<5;k++)for(const s of [-1,1]){const x=S[k].c+s*(S[k].w+rr(0.95,1.5));stone(x,ledge(k,x)-0.05,edge(k,x)+rr(0.9,1.4),rr(0.45,0.8),0.5);}
+  const c4=S[4].c;for(const [dx,z,s,h] of [[-3.1,4.7,1.0,0],[-4.4,4.9,0.75,0.1],[-2.3,3.9,0.55,-0.1],[2.9,4.6,0.85,0.05],[4.1,4.9,1.1,0],[2.2,3.7,0.45,-0.12],[0.5,4.1,0.7,-0.2],[-0.8,4.5,0.6,-0.1]])stone(c4+dx+rr(-0.25,0.25),Y+h,z+rr(-0.2,0.2),s*rr(0.9,1.1),Math.abs(dx)<1?1:0.55);
+  {const w=put(own,rock,cliffMat).geometry,n=w.attributes.normal.array,A=new Float32Array(rock.p.length/3*4);for(let i=0;i<A.length/4;i++){const s=i<RM.length;A.set([rock.u[i*2]*(s?1:2.2),rock.u[i*2+1]*(s?1:2.2),s?RM[i]:0,0],i*4);}w.setAttribute('aC',new THREE.BufferAttribute(A,4));
+   for(let i=0;i<n.length;i+=3)if(Math.abs(n[i])+Math.abs(n[i+1])+Math.abs(n[i+2])<0.1)n[i+1]=1;}   // where a cut face shrank to a line
+  // the water: along each ledge, over its edge and down, one line of points for each place across
+  const water={p:[],w:[],i:[]},point=(x,y,z,a,b,c,d)=>{water.p.push(x,y,z);water.w.push(a,b,c,d);};
+  const sheet=(k0,C,mid,half,{lift=0.14,push=0.95,thick=1,white=1,shift=0,start=1.6,wob=0.55}={})=>{const b0=water.p.length/3;let n=0;
+    for(let j=0;j<=C;j++){const q=C?j/C*2-1:0,side=1-q*q,X=(k,w)=>S[k].c+mid(k)+q*half(k)*w,full=(k,f)=>lerp(side,Math.sqrt(side),0.25)*(0.72+0.62*vnoise(q*2.3+shift+30,(k+f)*1.6+shift)),sx=q*1.35+shift;let tau=shift*0.37,z=k0?edge(k0,X(k0,1))+start:lipV+3.2,y=0,m=0,was=null;
+      const add=(x,y,z,dt,w,th)=>{tau+=dt;point(x,y,z,sx,tau,w*white,th*thick);m++;was=[x,y,z];};
+      for(let k=k0;k<5;k++){const xa=X(k,k===k0?1:1.25),xb=X(k,1),e=edge(k,xb)-0.06,nr=k?5:8,first=k===k0;
+        for(let r=0;r<nr;r++){const t=r/(nr-1),x=lerp(xa,xb,t),Z=lerp(z,e,t);y=ledge(k,x)+lift+(1-t)*0.05;if(!k)y=gh(x,Z)+0.12+lift;add(x,y,Z,was&&r?Math.hypot(x-was[0],Z-was[2],y-was[1])/1.7:0,first?lerp(0.1,0.42,t*t):lerp(1,0.5,t),(first?smoothstep(0,0.45,t):1)*full(k,0));}
+        const last=k===4,xl=last?S[4].c+mid(4)*1.15+q*half(4)*1.3:X(k+1,1.25),yl=last?Y+0.05:ledge(k+1,xl)+lift+0.05,T=Math.sqrt(2*Math.max(0.3,y-yl)/9.8),v=last?push:Math.min(push,(e-edge(k+1,xl)-0.35)/T),nf=Math.max(5,Math.round(S[k].d/0.6)),sway=(vnoise(q*2.6+k*7+30,shift+k)-0.5)*0.35;
+        for(let r=1;r<=nf;r++){const t=r/nf*T,f=r/nf;add(lerp(xb,xl,f*f)+(vnoise(q*2.2+shift+30,f*2.4+k*9)-0.5)*wob*Math.sin(Math.PI*Math.min(1,f*1.1)),y-(y-yl)*f*f,Math.min(e-(v+sway*(last||v===push?1:0))*t,k<1?lerp(e,foot,f*f)-0.1-lift:last?e-0.05-0.72*smoothstep(0.45,0.85,f*f)-lift:99),T/nf,lerp(0.5,1,smoothstep(0,0.55,f)),lerp(1,0.85,f)*full(k,f));}
+        z=was[2];}
+      n=m;}
+    for(let j=1;j<=C;j++)for(let r=1;r<n;r++){const a=b0+(j-1)*n+r-1,b=b0+j*n+r-1;water.i.push(a,b,a+1,a+1,b,b+1);}};
+  sheet(0,14,()=>0,k=>S[k].w);
+  sheet(0,10,()=>0,k=>S[k].w*1.18,{lift:0.24,push:1.25,thick:0.42,shift:13.7});   // loose strands in front
+  sheet(1,3,k=>S[k].w+0.55,()=>0.26,{lift:0.07,push:0.3,thick:0.62,white:0.8,shift:5.3,start:1,wob:0.9});sheet(2,3,k=>-S[k].w-0.6,()=>0.2,{lift:0.07,push:0.25,thick:0.6,white:0.8,shift:8.9,start:0.9,wob:0.9});   // side trickles
+  // where it strikes, white water spreads out from the middle
+  const boil=(x,y,z,R,w)=>{const b0=water.p.length/3,A=22,N=7;for(let r=0;r<=N;r++)for(let i=0;i<=A;i++){const a=i/A*6.28318,f=r/N,d=R*f*(1+0.22*(vnoise(Math.cos(a)*1.7+40,Math.sin(a)*1.7+x+40)-0.5));point(x+Math.cos(a)*d*1.15,y+0.1*(1-f)+(f<1?(hash2(r*31+i%A,R*9|0)-0.5)*0.07:0),z+Math.sin(a)*d,Math.cos(a)*d*1.5+x*3+y,-Math.sin(a)*d*1.2+y,w*(lerp(1.1,0.55,f)+0.7*(1-smoothstep(0,0.4,f))),0.95*(1-f)*(1-0.3*f));if(r&&i){const c=b0+r*(A+1)+i;water.i.push(c-A-2,c-A-1,c-1,c-1,c-A-1,c);}}};
+  const strike=k=>{const T=Math.sqrt(2*S[k].d/9.8);return S[k].e-0.95*T;};
+  for(let k=0;k<4;k++)boil(S[k+1].c,S[k+1].y+0.2,Math.max(S[k+1].e+0.5,k?strike(k):foot-0.6),S[k+1].w*0.85,1);
+  boil(c4,Y+0.1,strike(4)-0.3,4.6,1);
+  {const g=new THREE.BufferGeometry(),nor=new Float32Array(water.p.length);for(let i=0;i<nor.length;i+=3){nor[i+1]=0.8;nor[i+2]=-0.6;}
+    g.setAttribute('position',new THREE.Float32BufferAttribute(water.p,3));g.setAttribute('normal',new THREE.BufferAttribute(nor,3));g.setAttribute('aW',new THREE.Float32BufferAttribute(water.w,4));g.setIndex(water.i);own.add(new THREE.Mesh(g,fallMat));}
+  // spray: wisps that rise, spread and thin out
+  const cv=document.createElement('canvas');cv.width=cv.height=128;const g=cv.getContext('2d');
+  for(let k=0;k<46;k++){const a=rnd()*6.283,d=Math.sqrt(rnd())*34,x=64+Math.cos(a)*d,y=64+Math.sin(a)*d,r=rr(9,30)*(1-d/70),s=g.createRadialGradient(x,y,0,x,y,r);s.addColorStop(0,'rgba(255,255,255,'+rr(0.08,0.24).toFixed(3)+')');s.addColorStop(1,'rgba(255,255,255,0)');g.fillStyle=s;g.fillRect(0,0,128,128);}
+  const tex=new THREE.CanvasTexture(cv);WF.mist=[];
+  const wisp=(x,y,z,s,o)=>{const m=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,color:0xc3cbcd,transparent:true,opacity:0,depthWrite:false,rotation:rnd()*6.28}));m.userData={x,y,z,s,o,T:rr(3.5,6.5),ph:rnd(),dx:rr(-1.4,1.4),up:rr(0.5,1.6)*s*0.3,dz:rr(0.2,1.6)};own.add(m);WF.mist.push(m);};
+  for(let k=0;k<8;k++)wisp(c4+rr(-2.2,2.2),Y+rr(0.3,1.1),strike(4)-rr(-0.2,1.6),rr(3.4,6),rr(0.4,0.6));
+  for(let k=1;k<5;k++)wisp(S[k].c,S[k].y+0.5,S[k].e+0.4,1.4+S[k-1].d*0.22,0.45);
+  driftSpray(0);
+  for(let x=-4.4;x<=4.5;x+=2.2){const [X,Z]=toWorld(CASCADE,x,7);gridAdd(blockG,X,Z,{x:X,z:Z,r:1.9,h:4});}   // the foot of the rock is solid
+  own.userData={ball:new THREE.Sphere(V(CASCADE.x,Y+H/2,CASCADE.z),22),far:2500};farChunks.push(own);
+}
 makeSign('여울','물을 건너 계곡을 넘어요',...toWorld(FORD,4,-26),FORD.rot+Math.PI);
 for(const g of CLIFF.gaps){const [x,z]=polar(g.a+(g.hw-3)/CLIFF.r,cliffR(g.a)+34);makeSign('절벽 틈','여기로 오를 수 있어요',x,z,Math.atan2(x,z));}
 if(document.fonts&&document.fonts.ready)document.fonts.ready.then(()=>signs.forEach(f=>f()));
@@ -1035,16 +1448,91 @@ function sacredTree(S,block){const T=THREE,V=(x,y,z)=>new T.Vector3(x,y,z);
     const p=F.parts('stone0')[0];pebble.geometry=p.geo;pebble.material=p.mat;});
 }
 
-// summit cairn + a tall flag you can see from far away
-let summitFlag=null;
+// ---------------------------------------------------------------- the summit
+// a granite marker stone cut with the mountain's name on both faces, small cairns left by those who came before, and a tall flag you
+// can see from far away. In here z runs toward whoever comes up through the nearer gap in the cliff
 const SUMMIT_H=groundH(SUMMIT_X,SUMMIT_Z);
 const ALT0=420, ALT_SCALE=(1350-420)/SUMMIT_H;
+let waveFlag=null;
 {
-  const g=cairn(7);
-  const pole=new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.11,12,6),lam(0x5a3a20));pole.position.set(1.6,6,0);pole.castShadow=true;g.add(pole);
-  summitFlag=new THREE.Mesh(new THREE.PlaneGeometry(3,1.8,10,1),new THREE.MeshBasicMaterial({color:0xffb23e,side:THREE.DoubleSide}));
-  summitFlag.position.set(3.1,11.0,0);summitFlag.scale.setScalar(1.6);g.add(summitFlag);
-  g.position.set(SUMMIT_X,SUMMIT_H,SUMMIT_Z);scene.add(g);
+  const {V,rnd,rr,D,mossy,tube,lump,put}=shapeKit(4177),home=angAt(...START),gap=CLIFF.gaps.reduce((a,b)=>turn(b.a,home)<turn(a.a,home)?b:a),[fx,fz]=polar(gap.a,1),face=Math.atan2(fx,fz),cs=Math.cos(face),sn=Math.sin(face);
+  const far=CLIFF.gaps.find(g=>g!==gap)||gap,[ox,oz]=polar(far.a,1),sd=ox*cs-oz*sn<0?-1:1;   // the pole stands on the side of the other gap, out of the way of the camera that circles you at the end
+  const group=()=>{const g=new THREE.Group();g.position.set(SUMMIT_X,SUMMIT_H,SUMMIT_Z);g.rotation.y=face;scene.add(g);return g;},G=group(),F=group();   // G: the stones, only drawn from nearby; F: the flag and its pole, always
+  G.userData={ball:new THREE.Sphere(V(SUMMIT_X,SUMMIT_H,SUMMIT_Z),7),far:500};farChunks.push(G);
+  const gy=(x,z)=>groundH(SUMMIT_X+x*cs+z*sn,SUMMIT_Z-x*sn+z*cs)-SUMMIT_H,solid=(x,z,r,h)=>{const X=SUMMIT_X+x*cs+z*sn,Z=SUMMIT_Z-x*sn+z*cs;gridAdd(blockG,X,Z,{x:X,z:Z,r,h});};
+  const stone=D(),grey=(a,b)=>{const g=rr(a,b),w=rnd();return [g*lerp(0.99,1.05,w),g*lerp(0.98,1,w),g*lerp(0.96,0.86,w)];};
+
+  // --- the plinth: three courses of rough-hewn blocks, every face bulging and its edges knocked off
+  const cut=[-1,-0.88,-0.35,0.3,0.86,1],pw=v=>Math.pow(Math.abs(v),9);
+  const hewn=(x,y,z,w,h,l,ry)=>{const c=grey(0.6,0.88),mo=rnd()<0.3?rr(0.3,0.6):rr(0,0.22),k=rnd()*50,ca=Math.cos(ry),sa=Math.sin(ry),r=rr(0.022,0.04);
+    for(let n=0;n<3;n++)for(const s of [-1,1]){if(n===1&&s<0)continue;const b=stone.p.length/3,N=cut.length;
+      for(let i=0;i<N;i++)for(let j=0;j<N;j++){const q=[0,0,0];q[n]=s;q[(n+1)%3]=cut[i]*s;q[(n+2)%3]=cut[j];const [a,e,f]=q,X=a*(w/2-r*Math.max(pw(e),pw(f))),Y=e*(h/2-r*Math.max(pw(a),pw(f))),Z=f*(l/2-r*Math.max(pw(a),pw(e))),bu=(vnoise(X*4.5+k+Y*3,Z*4.5-Y*5+k)-0.5)*0.075,P=[X+a*bu,Y+e*bu*0.5,Z+f*bu];
+        stone.p.push(x+P[0]*ca+P[2]*sa,y+h/2+P[1],z-P[0]*sa+P[2]*ca);stone.u.push(k+P[(n+1)%3]*0.8,k+P[(n+2)%3]*0.8);const edge=Math.max(pw(q[(n+1)%3]),pw(q[(n+2)%3])),d=lerp(1,0.55,edge)*(n===1?1:lerp(0.72,1,(e+1)/2)),m=mossy(c,clamp(mo*vnoise(X*3+k,Y*4+Z*3)*(n===1?1.3:0.8)+0.1*edge,0,0.9));stone.c.push(m[0]*d,m[1]*d,m[2]*d);
+        if(i<N-1&&j<N-1){const o=b+i*N+j;stone.i.push(o,o+N,o+1,o+1,o+N,o+N+1);}}}};
+  let y=-0.06;for(const [w,l,h] of [[3.3,2.5,0.34],[2.55,1.85,0.3],[1.85,1.25,0.28]]){
+    for(const s of [-1,1]){const t=0.48;for(let x=-w/2;x<w/2-0.05;){let a=rr(0.5,0.85);if(w/2-x-a<0.4)a=w/2-x;hewn(x+a/2,y+rr(-0.012,0.008),s*(l/2-t/2)+rr(-0.02,0.02),a-0.014,h,t,rr(-0.015,0.015));x+=a;}
+      for(let z=-l/2+t;z<l/2-t-0.05;){let a=rr(0.4,0.7);if(l/2-t-z-a<0.3)a=l/2-t-z;hewn(s*(w/2-t/2)+rr(-0.02,0.02),y+rr(-0.012,0.008),z+a/2,t,h,a-0.014,rr(-0.015,0.015));z+=a;}}
+    y+=h;}
+  const top=y;for(const [x,z] of [[-0.45,0],[0.42,0]])hewn(x,top-0.28,z,0.9,0.265,0.5,0);   // what the marker stands on
+
+  // --- the marker: a boulder split flat at front and back. Both halves carry the same picture, laid on by its true width, so the letters are not stretched
+  {const HT=2.35,PW=2.3,d=D(),N=26,M=30,wide=t=>t<0.36?lerp(0.86,1,smoothstep(0,0.36,t)):Math.pow(Math.max(0,1-Math.pow((t-0.36)/0.64,2.7)),0.6),ends=[],rows=[];
+    for(const f of [1,-1]){const b0=d.p.length/3;for(let j=0;j<=M;j++){const t=Math.sin(j/M*1.5708)*0.6+j/M*0.4,Y=top-0.05+t*HT,W=0.66*wide(t),T=0.34*Math.pow(wide(t),0.7),row=[];
+        for(let i=0;i<=N;i++){const a=(i/N-0.5)*Math.PI,q=v=>Math.sign(v)*Math.pow(Math.abs(v),0.62),side=a<0?-f:f,x0=q(Math.sin(a))*f*W*(1+0.16*(vnoise(t*4.2+3,side*7+20)-0.5)),z0=(i===0||i===N?0:q(Math.cos(a)))*f*T,cx=0.07*Math.sin(t*2.6)-0.03;
+          const calm=1-0.8*Math.exp(-Math.pow(x0/0.36,4))*smoothstep(0.1,0.2,t)*(1-smoothstep(0.84,0.95,t)),n=((vnoise(x0*3+11,Y*2.6+z0*2.4)-0.5)*0.17+(vnoise(x0*8+3,Y*7-z0*6)-0.5)*0.07)*calm*Math.min(1,W/0.25);   // calm: smoother where the name is cut
+          const l=Math.hypot(x0/W/W,z0/T/T)||1;row.push([cx+x0+(W>0.02?x0/W/W/l*n:0),Y,z0+(T>0.02?z0/T/T/l*n:0)]);}
+        rows.push([row,t,j]);}
+      const inner=rows.slice(-M-1).filter(r=>r[1]>0.3&&r[1]<0.85),mx=inner.reduce((q,[r])=>q+(r[0][0]+r[N][0])/2,0)/inner.length;   // the name goes in the middle of the face
+      for(const [row,t,j] of rows.slice(-M-1)){const s=[0];for(let i=1;i<=N;i++)s.push(s[i-1]+Math.hypot(row[i][0]-row[i-1][0],row[i][2]-row[i-1][2]));const mid=s[N/2]+(mx-row[N/2][0])*f;
+        row.forEach((p,i)=>{d.p.push(...p);d.u.push(0.5+(s[i]-mid)/PW,(p[1]-top+0.05)/(HT+0.05));const e=lerp(0.6,1,smoothstep(0,0.09,t))*lerp(0.8,1,Math.min(1,Math.abs(p[2])/0.2));d.c.push(e,e,e);if(i<N&&j<M){const o=b0+j*(N+1)+i;d.i.push(o,o+1,o+N+1,o+1,o+N+2,o+N+1);}});ends.push([f,j,b0+j*(N+1),b0+j*(N+1)+N]);}}
+    const cv=document.createElement('canvas');cv.width=cv.height=1024;const tex=new THREE.CanvasTexture(cv);tex.anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());let rock=null;
+    const paint=()=>{const c=cv.getContext('2d'),S=1024/PW,R=1024/(HT+0.05);c.setTransform(1,0,0,1,0,0);c.globalAlpha=1;c.fillStyle='#fffaf0';c.fillRect(0,0,1024,1024);
+      if(rock){c.globalCompositeOperation='multiply';for(let i=0;i<3;i++)for(let j=0;j<3;j++)c.drawImage(rock,i*430-90,j*430-60,430,430);c.globalCompositeOperation='source-over';c.globalAlpha=0.3;c.fillStyle='#ece2cf';c.fillRect(0,0,1024,1024);c.globalAlpha=1;for(let i=0;i<5200;i++){const q=hash2(i,81),r=0.8+1.6*hash2(i,84);c.fillStyle=q<0.4?'rgba(52,49,44,.5)':q<0.8?'rgba(246,240,226,.55)':'rgba(176,146,118,.5)';c.fillRect(hash2(i,82)*1024,hash2(i,83)*1024,r,r);}}   // mica, quartz and feldspar
+      c.setTransform(S,0,0,R,512,1024);   // from here on in metres, up is minus
+      for(let i=0;i<60;i++){const x=(hash2(i,61)-0.5)*PW,y=-hash2(i,62)*HT,r=0.04+0.16*hash2(i,63),g=c.createRadialGradient(x,y,0,x,y,r),k=i%4===0?'168,152,74':i%4===1?'224,220,206':i%4===2?'112,106,92':'136,136,92';g.addColorStop(0,'rgba('+k+',.42)');g.addColorStop(0.7,'rgba('+k+',.2)');g.addColorStop(1,'rgba('+k+',0)');c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r);}   // lichen
+      for(let i=0;i<26;i++){const x=(hash2(i,71)-0.5)*1.5,l=0.4+1.2*hash2(i,72),w=0.012+0.05*hash2(i,73),g=c.createLinearGradient(0,-HT,0,-HT+l);g.addColorStop(0,'rgba(58,56,48,.34)');g.addColorStop(1,'rgba(58,56,48,0)');c.fillStyle=g;c.fillRect(x,-HT,w,l);}   // where the rain runs down
+      c.textAlign='center';c.textBaseline='middle';c.lineJoin='round';c.font='0.5px "Song Myung","Nanum Myeongjo","Batang",serif';c.save();c.scale(1/100,1/100);c.font='50px "Song Myung","Nanum Myeongjo","Batang",serif';
+      ['소','리','봉'].forEach((ch,i)=>{const y=-(1.76-i*0.505)*100;for(const [dx,dy,col,lw] of [[0.9,0.9,'rgba(238,232,218,.55)',2.4],[-0.7,-0.7,'rgba(40,36,30,.5)',2.4],[0,0,'#1b1814',1.7]]){c.strokeStyle=c.fillStyle=col;c.lineWidth=lw;c.strokeText(ch,dx,y+dy);c.fillText(ch,dx,y+dy);}});c.restore();
+      tex.needsUpdate=true;};
+    paint();new THREE.ImageLoader().load('models/rock.jpg',im=>{rock=im;paint();},undefined,()=>{});if(document.fonts&&document.fonts.load)document.fonts.load('50px "Song Myung"','소리봉').then(paint,()=>{});
+    const m=put(G,d,lam(0xffffff,{map:tex,vertexColors:true})),no=m.geometry.attributes.normal;   // smooth the shading over the seam between the halves
+    for(let j=0;j<=M;j++){const A=ends[j],B=ends[M+1+j];for(const [p,q] of [[A[2],B[3]],[A[3],B[2]]]){const v=V(no.getX(p)+no.getX(q),no.getY(p)+no.getY(q),no.getZ(p)+no.getZ(q)).normalize();no.setXYZ(p,v.x,v.y,v.z);no.setXYZ(q,v.x,v.y,v.z);}}}
+
+  // --- small cairns, one stone a visitor, and rocks half sunk in the ground
+  const shade=(c,m)=>k=>{const e=lerp(0.5,1,smoothstep(-0.9,0.1,k));return mossy([c[0]*e,c[1]*e,c[2]*e],m*smoothstep(-0.2,0.7,k));};
+  const pile=(x,z,h,R)=>{let y=gy(x,z)-0.03;const y0=y,k=h/0.9;while(y-y0<h){const u=(y-y0)/h,r=R*Math.pow(1-u,0.85),s=lerp(0.17,0.075,u)*k*rr(0.92,1.08);
+      if(r>s*1.05){lump(stone,V(x,y+s*0.4,z),r*0.8,s*0.7,r*0.8,rnd()*6,[0.25,0.24,0.21],0.3,7,4);const n=Math.max(3,Math.round(6.283*(r-s*0.3)/(s*1.8))),a0=rnd()*6;for(let i=0;i<n;i++){const a=a0+i/n*6.283+rr(-0.08,0.08),q=r-s*rr(0.25,0.5);lump(stone,V(x+Math.cos(a)*q,y+s*0.42+rr(-0.045,0.045)*k,z+Math.sin(a)*q),s*rr(0.82,1.3),s*rr(0.55,0.88),s*rr(0.7,1.05),1.57-a+rr(-0.6,0.6),shade(grey(0.45,0.92),rnd()<0.25?rr(0.2,0.6):rr(0,0.15)),1.05,7,5);}y+=s*0.95;}
+      else{lump(stone,V(x+rr(-0.02,0.02),y+s*0.45,z+rr(-0.02,0.02)),Math.max(r,s*0.8)*1.25,s*0.62,Math.max(r,s*0.8)*1.05,rnd()*6,shade(grey(0.5,0.9),rr(0,0.2)),0.95,7,5);y+=s*1.02;}}
+    lump(stone,V(x,y+0.05*k,z),0.06*k,0.1*k,0.055*k,rnd()*6,shade(grey(0.5,0.75),0.1),0.5,7,5);solid(x,z,R+0.06,h);};
+  pile(-2.55*sd,0.1,1.0,0.4);pile(2.75*sd,0.75,1.15,0.46);pile(3.5*sd,-1.0,1.05,0.42);pile(-1.75*sd,1.95,0.62,0.27);pile(-3.3*sd,-1.35,0.8,0.34);pile(1.0*sd,-2.6,0.7,0.3);
+  for(let i=0;i<30;i++){const a=rnd()*6.283,r=rr(1.9,6.2),x=Math.cos(a)*r*1.05,z=Math.sin(a)*r,s=rr(0.12,0.52)*(i%3?0.6:1);if(Math.abs(x)<2&&Math.abs(z)<1.6)continue;lump(stone,V(x,gy(x,z)+s*0.02,z),s*1.25,s*0.34,s,rnd()*6,shade(grey(0.45,0.75),rr(0,0.35)),0.8,12,6);}
+
+  // --- the pole: galvanised steel in three lengths, a ball on top, the line running over a pulley down to a cleat
+  const px=1.98*sd,pz=-0.72,PH=12,metal=D(),cord=D(),zinc=(g,rust=0)=>[g*lerp(1,0.9,rust),g*lerp(1.02,0.62,rust),g*lerp(1.03,0.42,rust)],ring=(y,r,h,g,ru=0)=>tube(metal,[V(px,y-h/2,pz),V(px,y+h/2,pz)],r,12,zinc(g,ru),1,1,{start:zinc(g,ru),end:zinc(g,ru)});
+  {const Y=[-0.2,0.1,0.5,1.5,3,4,5.5,7,8,9.5,11,PH];tube(metal,Y.map(y=>V(px,y,pz)),Y.map(y=>lerp(0.092,0.062,clamp(y/PH,0,1))),12,p=>zinc(0.66+0.1*vnoise(p.y*1.7,p.x*20),Math.max(0,0.75-p.y*1.6)*vnoise(p.y*6,p.z*30)+0.35*Math.exp(-Math.pow((p.y-4)*3,2))),1,1);
+    for(const y of [4,8])ring(y,lerp(0.092,0.062,y/PH)+0.014,0.16,0.58,0.4);ring(PH+0.02,0.085,0.05,0.6);lump(metal,V(px,PH+0.15,pz),0.125,0.125,0.125,0,zinc(0.85),0,14,10);
+    ring(0.06,0.24,0.05,0.5,0.5);for(let i=0;i<4;i++){const a=i*1.571+0.785;tube(metal,[V(px+Math.cos(a)*0.19,0.06,pz+Math.sin(a)*0.19),V(px+Math.cos(a)*0.19,0.13,pz+Math.sin(a)*0.19)],0.022,6,zinc(0.45,0.6),1,1,{end:zinc(0.45,0.6)});}
+    lump(stone,V(px,-0.05,pz),0.42,0.1,0.42,0.4,[0.56,0.55,0.52],0.12,14,6);for(let i=0;i<7;i++){const a=i/7*6.283+rr(-0.2,0.2),s=rr(0.13,0.22);lump(stone,V(px+Math.cos(a)*0.52,s*0.2,pz+Math.sin(a)*0.52),s*1.2,s*0.75,s,rnd()*6,shade(grey(0.4,0.7),rr(0.1,0.6)),0.6,9,6);}
+    tube(metal,[V(px,PH-0.13,pz),V(px+0.17*sd,PH-0.13,pz)],0.018,6,zinc(0.5),1,1,{end:zinc(0.5)});tube(metal,[V(px+0.15*sd,PH-0.17,pz-0.02),V(px+0.15*sd,PH-0.17,pz+0.02)],0.05,12,zinc(0.42,0.3),1,1,{start:zinc(0.35,0.3),end:zinc(0.35,0.3)});   // pulley
+    tube(metal,[V(px+0.14*sd,1.12,pz),V(px+0.14*sd,1.22,pz),V(px+0.14*sd,1.32,pz)],0.016,6,zinc(0.5,0.3),1,1,{start:zinc(0.5),end:zinc(0.5)});tube(metal,[V(px+0.05*sd,1.22,pz),V(px+0.14*sd,1.22,pz)],0.02,6,zinc(0.5,0.3),1,1);
+    for(const [q,bow] of [[-0.035,0.05],[0.035,-0.03]]){const P=[];for(let j=0;j<=14;j++){const t=j/14;P.push(V(px+0.15*sd+bow*sd*Math.sin(t*3.1416)*0.8,lerp(PH-0.17,1.24,t),pz+q+bow*Math.sin(t*3.1416)));}tube(cord,P,0.011,5,[0.95,0.93,0.88],1,14);}
+    {const P=[];for(let j=0;j<=40;j++){const a=j/40*6.283*4;P.push(V(px+0.14*sd+0.026*Math.cos(a),1.22+0.075*Math.sin(a),pz+0.03*Math.cos(a)+(j/40-0.5)*0.03));}tube(cord,P,0.011,5,[0.9,0.87,0.8],1,10);}}
+  solid(px,pz,0.28,12);solid(-0.75,0,1.12,0.9);solid(0.75,0,1.12,0.9);solid(0,0,0.95,3.2);   // the plinth is as long as two circles side by side
+
+  // --- the flag: heavy cotton, faded by the sun, hung by two clips and blown out by the wind that never stops up here
+  const L=4.7,FH=2.85,ft=PH-0.32,nx=36,ny=12,hx=px+0.17*sd,cv=document.createElement('canvas');cv.width=512;cv.height=320;{const c=cv.getContext('2d');c.fillStyle='#eb9d12';c.fillRect(0,0,512,320);
+    const g=c.createLinearGradient(0,0,512,0);g.addColorStop(0,'rgba(150,84,10,.2)');g.addColorStop(0.35,'rgba(255,214,120,.12)');g.addColorStop(1,'rgba(255,226,160,.36)');c.fillStyle=g;c.fillRect(0,0,512,320);
+    for(let i=0;i<34;i++){const x=hash2(i,41)*512,y=hash2(i,42)*320,r=20+70*hash2(i,43),q=c.createRadialGradient(x,y,0,x,y,r),k=i%2?'120,66,10':'255,232,170';q.addColorStop(0,'rgba('+k+',.16)');q.addColorStop(1,'rgba('+k+',0)');c.fillStyle=q;c.fillRect(x-r,y-r,2*r,2*r);}
+    for(let i=0;i<900;i++){c.fillStyle=i%2?'rgba(90,48,4,.05)':'rgba(255,240,200,.06)';const x=hash2(i,51)*512,y=hash2(i,52)*320;if(i%3)c.fillRect(x,y,30+60*hash2(i,53),1);else c.fillRect(x,y,1,20+50*hash2(i,53));}   // loose threads
+    c.strokeStyle='rgba(110,62,8,.55)';c.lineWidth=2;c.setLineDash([7,4]);c.strokeRect(30,9,472,302);c.setLineDash([]);c.fillStyle='#d9cfb8';c.fillRect(0,0,20,320);c.fillStyle='rgba(60,40,20,.35)';c.fillRect(20,0,3,320);}   // hems, and the canvas band along the pole
+  const ftex=new THREE.CanvasTexture(cv);ftex.anisotropy=4;const flag=new THREE.Mesh(new THREE.PlaneGeometry(1,1,nx,ny),lam(0xffffff,{map:ftex,side:THREE.DoubleSide,emissive:0x2e2417,emissiveMap:ftex}));flag.castShadow=true;F.add(flag);
+  const fg=flag.geometry,fp=fg.attributes.position,fu=fg.attributes.uv;fp.usage=fg.attributes.normal.usage=THREE.DynamicDrawUsage;fg.boundingSphere=new THREE.Sphere(V(hx+sd*L/2,ft-FH/2-0.6,pz),L*0.85);
+  waveFlag=t=>{for(let i=0;i<fp.count;i++){const u=fu.getX(i),v=1-fu.getY(i),e=Math.pow(u,0.75),a=5.6*u-4.4*t+0.9*v,b=11.5*u-7.1*t-2.2*v;   // u: away from the pole, v: down
+      fp.setXYZ(i,hx+sd*L*(0.93*u-0.03*e*Math.sin(a*2)),ft-FH*v*(1-0.07*u)-0.95*Math.pow(u,1.5)+0.07*e*Math.sin(a+1.3)+0.12*u*Math.sin(t*0.9),pz+e*(0.44*Math.sin(a)+0.15*Math.sin(b)+0.2*(v-0.5)*Math.sin(a*0.6+1)+0.055*Math.sin(17*u+9*v-6.3*t)));}
+    fp.needsUpdate=true;fg.computeVertexNormals();};
+  waveFlag(0);
+  for(const y of [ft-0.05,ft-FH+0.06])tube(metal,[V(px+0.14*sd,y+0.02,pz),V(hx+0.05*sd,y,pz)],0.017,6,zinc(0.7),1,1,{start:zinc(0.7),end:zinc(0.7)});
+  put(G,stone,forestMat('rock',''));put(F,metal,lam(0xffffff,{vertexColors:true}));put(G,cord,hempMat(),false);
 }
 
 // ---------------------------------------------------------------- characters
@@ -1378,7 +1866,7 @@ function updateRadioPhysics(dt){
   }
   const lost=!inMap(R.pos.x,R.pos.z)||R.pos.y<groundH(R.pos.x,R.pos.z)-6;
   // down in the gorge (on the river floor) while you're up top: carry it back to the nearest bridge
-  const ra=angAt(R.pos.x,R.pos.z),inGorge=Math.abs(riverD(R.pos.x,R.pos.z))<CAN.floorHW+2&&fordW(ra)<0.5&&R.pos.y<canyonFloor(ra)+3&&P.y>canyonFloor(angAt(P.x,P.z))+6;
+  const ra=angAt(R.pos.x,R.pos.z),inGorge=Math.abs(riverD(R.pos.x,R.pos.z))<CAN.floorHW+2&&fordW(ra)<0.5&&R.pos.y<riverFloor(R.pos.x,R.pos.z)+3&&P.y>canyonFloor(angAt(P.x,P.z))+6;
   if(inGorge&&!lost){
     let best=null,bd=1e9;for(const b of BRIDGES){const d=Math.hypot(b.x-R.pos.x,b.z-R.pos.z);if(d<bd){bd=d;best=b;}}
     if(best){const near=riverD(P.x,P.z)<0,[xx,zz]=toWorld(best,near?0.8:-0.8,near?best.v0-2.5:best.v1+2.5);
@@ -1683,9 +2171,10 @@ function rollRocks(dt,playing){
     if(!r.hit&&playing&&Math.hypot(r.x-P.x,r.z-P.z)<1.3&&Math.abs(ry-P.y-1)<2.2){r.hit=true;P.vx+=r.vx*0.5;P.vz+=r.vz*0.5;playThud(4);
       if(R.state==='carried'){B.pitch=0.9;dropRadio();toast('굴러온 돌에 맞았어요!',2);}RF.t=Math.max(RF.t,4);}}
 }
-function poseBridge(br){
-   for(const m of br.group.children){const d=m.userData,roll=bridgeRoll(br,d.z),off=bridgeU(br,d.z);
-     m.position.x=d.bx+off-d.above*Math.sin(roll);m.position.y=d.by+d.bx*Math.sin(roll)+br.bob*bridgeSpanU(br,d.z);m.rotation.z=roll;}
+function poseBridge(br){ // same swing as bridgeU, bridgeRoll and the bob in bridgeDeck, point by point
+  const S=br.swing;if(Math.hypot(br.x-camera.position.x,br.z-camera.position.z)>(S.a||S.w?470:300))return;   // too far off to see it move
+  const a=br.ang,w=br.bob;if(Math.abs(a-S.a)<4e-5&&Math.abs(w-S.w)<2e-4)return;S.a=a;S.w=w;
+  for(const {p,b,s,h,l} of S.parts){const o=p.array,k=ROPE_SWING*Math.sin(a);for(let i=0,j=0;i<s.length;i++,j+=3){const q=s[i],r=Math.sin(a*0.8*q),x=b[j];o[j]=x+k*q-h[i]*r;o[j+1]=b[j+1]+x*r+Math.max(w*q,l[i]);}p.needsUpdate=true;}
 }
 function update(dt){
   if(!(dt>0))return;
@@ -1900,8 +2389,7 @@ function show(dt){
     else if(!riding()&&(DRIFT.t-=dt*byBand([1,2,1,1],band))<=0){DRIFT.on=DRIFT.dur=35+Math.random()*30;DRIFT.t=90+Math.random()*120;}}
    const title=game==='title',far=FOG_FAR*Math.pow(byBand([80,60,90,110],band)/FOG_FAR,drift);   // powers, so it closes in evenly to the eye
    scene.fog.near=title?150:lerp(FOG_NEAR,3,fogMix);scene.fog.far=title?2500:far*Math.pow(38/far,fogMix);scene.fog.color.setHex(FOG).lerp(_fogC.setHex(FOG_MIST),fogMix);scene.background.copy(scene.fog.color);}
-  if(fallTex){fallTex.offset.y-=dt*0.9;fallTex2.offset.y-=dt*1.35;}
-  for(let i=0;i<WF.mist.length;i++){const m=WF.mist[i],s=1+0.18*Math.sin(clock*1.3+i*1.7);m.scale.setScalar(m.userData.base*s);m.position.y=m.userData.y+Math.sin(clock*0.8+i)*0.6;m.material.opacity=0.4+0.15*Math.sin(clock*1.1+i*2.3);}
+  uFlow.value=(uFlow.value+dt)%100;uWind.value.set(WIND.x,WIND.z);if(Math.hypot(camera.position.x-WF.x,camera.position.z-WF.z)<400)driftSpray(clock);
 
   // rig pose
   player.position.set(P.x,P.y+P.ease,P.z);player.rotation.y=P.yaw;
@@ -1911,7 +2399,7 @@ function show(dt){
   hips.position.y=lerp(hips.position.y,0.92+Math.abs(Math.cos(P.step))*0.05*amp-(P.busy>0?Math.sin(P.busy/0.6*Math.PI)*0.35:0),0.35);
   torso.rotation.x=0.08+P.lean*0.38+(P.busy>0?Math.sin(P.busy/0.6*Math.PI)*0.5:0);
   torso.rotation.z=P.side*0.22;
-  {const p=summitFlag.geometry.attributes.position;for(let i=0;i<p.count;i++){const x=p.getX(i);p.setZ(i,Math.sin(clock*4+x*2)*0.28*((x+1.5)/3));}p.needsUpdate=true;}
+  if(Math.hypot(camera.position.x-SUMMIT_X,camera.position.z-SUMMIT_Z)<900)waveFlag(clock);
 
   marker.visible=!riding()&&R.state!=='carried'&&R.state!=='pickup';
   if(marker.visible){marker.position.set(R.pos.x,R.pos.y+0.9+Math.sin(clock*4)*0.12,R.pos.z);marker.rotation.y=clock*2;}
@@ -2244,6 +2732,6 @@ function frame(now){
 document.body.classList.add('title');
 reset();
 requestAnimationFrame(frame);
-window.__game={drawMap,showMap,RUINS,hereSave,mtnShape,CRAG,onCrag,NET,gotState,gotLean,myLean,SEAT,HK,EV,evM,evStart,scene,camera,renderer,setBodyVisible,P,B,R,WIND,DRIFT,LAYOUT_SEED,bandAt,RIBBONS,get state(){return game;},get fog(){return fogMix;},keys,dropRadio,tryPickup,groundH,slopeAt,surfaceH,stepAt,zoneAt,onBridge,bridgeAt,bridgeDeck,deckAt,toLocal,toWorld,polar,angAt,blockG,gridEach,inWater,riverD,canyonR,canyonFloor,fordW,cliffR,cliffD,laneAt,CLIFF,BRIDGES,FORD,CASCADE,RAD,PATCHES,STEPS,STAIR_STARTS,ZONES,ROCKS,LOGS,HOLES,isCliffFeature,SUMMIT_X,SUMMIT_Z,SUMMIT_H,START_SLOTS,
+window.__game={growCliffs,pickCrags,cragGrid,CLIFF_PLANTS,drawMap,showMap,RUINS,hereSave,mtnShape,CRAG,onCrag,NET,gotState,gotLean,myLean,SEAT,HK,EV,evM,evStart,scene,camera,renderer,setBodyVisible,P,B,R,WIND,DRIFT,LAYOUT_SEED,bandAt,RIBBONS,get state(){return game;},get fog(){return fogMix;},keys,dropRadio,tryPickup,groundH,slopeAt,surfaceH,stepAt,zoneAt,onBridge,bridgeAt,bridgeDeck,deckAt,toLocal,toWorld,polar,angAt,blockG,gridEach,inWater,riverD,canyonR,canyonFloor,fordW,cliffR,cliffD,laneAt,CLIFF,BRIDGES,FORD,CASCADE,RAD,PATCHES,STEPS,STAIR_STARTS,ZONES,ROCKS,LOGS,HOLES,isCliffFeature,SUMMIT_X,SUMMIT_Z,SUMMIT_H,START_SLOTS,
   step(n,dt,quiet){for(let i=0;i<n;i++)update(dt);if(!quiet){updateHUD();renderer.render(scene,camera);}},start:startGame,EV,triggerEvent(kind){const f=Math.sin(P.yaw),g=Math.cos(P.yaw);evEnd();return evStart(kind,f,g,-g,f);}};
 })();
